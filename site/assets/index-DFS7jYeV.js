@@ -250,15 +250,15 @@ vec3 newbornLight(vec2 p,vec4 style,float phase) {
   float flash=smoothstep(.20,.53,phase);
   float exposed=smoothstep(.31,.74,phase);
   float envelope=smoothstep(.02,.22,phase)*(1.0-smoothstep(.64,1.0,phase));
-  float cocoon=eventStripe(length(p*vec2(1.55,.85)),.023);
+  float cocoon=eventStripe(length(p*vec2(1.55,.85)),.029);
   float opacity=dustStructure(p*37.0,seed);
   float dustLane=1.0-.64*eventStripe(p.y+.0015*sin(95.0*p.x),.004);
-  float lobeTravel=(abs(p.y)-.013-.025*phase)/.018;
+  float lobeTravel=(abs(p.y)-.017-.037*phase)/.023;
   float lobe=eventStripe(p.x-(p.y*.15),.0028+.13*abs(p.y))
     * smoothstep(.004,.012,abs(p.y))*exp2(-lobeTravel*lobeTravel*3.4);
-  float shockKnots=.28+.72*dustStructure(vec2(p.x*140.0,p.y*116.0),seed);
-  vec3 cloud=vec3(.76,.39,.22)*cocoon*opacity*dustLane*envelope*.21
-    +vec3(.65,.46,.38)*lobe*shockKnots*envelope*.14;
+  float shockKnots=.12+.88*dustStructure(vec2(p.x*112.0,p.y*93.0),seed);
+  vec3 cloud=vec3(.76,.39,.22)*cocoon*opacity*dustLane*envelope*.45
+    +vec3(.65,.46,.38)*lobe*shockKnots*envelope*.39;
   float star=eventStripe(r,eventPixel*(1.15+.7*seed));
   vec3 tint=mix(vec3(1.0,.69,.47),vec3(.73,.82,1.0),seed*.55);
   return style.w*(cloud+tint*star*(.11*flash+.36*exposed));
@@ -317,13 +317,16 @@ vec3 echoLight(vec2 p,vec4 style,float phase,vec3 diffuse) {
     float lightDelay=length(vec3(p,z))-z;
     vec2 slab=(p+vec2(.043*j,-.037*j))*16.0;
     float structures=dustStructure(slab,seed+.19*j);
-    float density=eventStripe(p.y+.35*p.x-.036*(j-1.0),.023+.013*j)*structures;
-    float thickness=.004+.006*skyHash(j+59.9,seed);
-    emission+=density*eventStripe(lightDelay-front,thickness)*(.82/(1.0+.6*j));
+    float spine=p.y+.35*p.x-.036*(j-1.0)+.021*sin(13.0*p.x+3.0*j);
+    float density=eventStripe(spine,.029+.014*j)*structures;
+    float thickness=.006+.009*skyHash(j+59.9,seed);
+    float frontEdge=eventStripe(lightDelay-front,thickness);
+    float trailingDust=eventStripe(lightDelay-front+.016,thickness*2.6);
+    emission+=density*(frontEdge+.29*trailingDust)*(.82/(1.0+.6*j));
   }
   // Only the intersected dust is seen. Its color comes from the existing Galactic image.
   vec3 sky=min(diffuse,vec3(.88));
-  return vec3(.81,.96,1.12)*sky*emission*exposure*style.w*(eventDemo==4 ? 3.0 : 1.8);
+  return vec3(.81,.96,1.12)*sky*emission*exposure*style.w*(eventDemo==4 ? 5.4 : 2.25);
 }
 
 vec3 skyEventRadiance(vec3 ray,vec3 foregroundRay,vec3 diffuse) {
