@@ -95,6 +95,12 @@ vec3 displayRGB(vec3 linearLight) {
              greaterThan(linearLight,vec3(.0031308)));
 }
 
+vec3 gradeScene(vec3 light) {
+  light *= grade.x * vec3(1.0+grade.z,1.0,1.0-grade.z);
+  light = pow(max(light,vec3(0)),vec3(grade.y));
+  return displayRGB(1.0 - exp(-light));
+}
+
 vec3 sceneRay(vec2 p, bool bent) {
   vec3 ray = bent ? lensedRay(p) : normalize(vec3(p*focal,1.0));
   ray.yz = vec2(orbit.w * ray.y + orbit.z * ray.z, orbit.w * ray.z - orbit.z * ray.y);
@@ -155,7 +161,7 @@ void main() {
   float edge = max(fwidth(gap),1e-7);
   float captured=lensOn ? (1.0-smoothstep(-.5*edge,.5*edge,gap))*entranceOptics.x : 0.0;
   float mask=1.0-captured;
-  float finalMask=mask;
+  vec3 foregroundDisplay=vec3(0.0);
 
   vec3 display;
   if (dawnView != 0) {
@@ -165,6 +171,7 @@ void main() {
     display = opticalDebug(screen,dx*dustStretch,dy*dustStretch);
   } else {
     vec3 light = vec3(0);
+    vec3 foreground = vec3(0);
     if ((layers & 2) != 0 && entranceLight.x>0.0) light += entranceLight.x * diffuseLight(gasRay, sampleScreen, dx, dy);
     if (((layers & 1) != 0 || eventStarOnly) && starStyle.x > 0.0 && entranceLight.y>0.0) {
       vec3 stars = useCatalog ? texelFetch(starField,ivec2(gl_FragCoord.xy),0).rgb
@@ -197,24 +204,26 @@ void main() {
       vec3 worldRay=entranceRay(screen,entranceLens.x,entranceView.xy);
       if (entranceBeacon.w>0.0) {
         vec4 nebula=closeEntranceNebula(normalize(worldRay),captured);
-        light=light*mask*nebula.a+nebula.rgb;
-        finalMask=1.0;
+        light*=nebula.a;
+        foreground=nebula.rgb;
       }
       if (entranceCamera.z>0.0) light+=crossingEntranceStars(screen,worldRay);
     }
     if (entranceBeacon.x>0.0 || entranceBeacon.y>0.0 || entrancePrism.y>0.0) {
-      light+=entranceStarlight(screen)*(entranceBeacon.w>0.0 ? mask : 1.0);
+      light+=entranceStarlight(screen);
     }
-    light *= grade.x * vec3(1.0+grade.z,1.0,1.0-grade.z);
-    light = pow(max(light,vec3(0)),vec3(grade.y));
-    display = displayRGB(1.0 - exp(-light));
+    display=gradeScene(light+foreground);
+    // The soft edge mixes covered and uncovered subpixels after grading.
+    // Foreground gas belongs to both, and zero gas reduces to the same sky
+    // coverage whether or not the entrance volume is still being evaluated.
+    if (mask<1.0 && entranceBeacon.w>0.0) foregroundDisplay=gradeScene(foreground);
     if ((layers & 8) != 0) {
       vec3 vectors = clamp(vec3(abs(shift.x),abs(shift.y),length(shift)) * 50.0, 0.0, 1.0);
       float opacity = (layers & 23) == 0 ? 1.0 : .35;
       display += (1.0 - display) * vectors * opacity;
     }
   }
-  color = vec4(display * finalMask,1.0);
+  color = vec4(mix(foregroundDisplay,display,mask),1.0);
 }
 `,t=2,n=[3.2,6.14,9.08,12.02,14.96,17.9],r=1/32,i=1560,a=1.18,o=18.46,s=27.4,c=.06,l=.45,u=2.7,d=4.7,f=7.38,p=8.27,m=10.27,h=8.37,g=20.7,_=1.12,v=Math.tan(62*Math.PI/360),y=1-2*Math.atan(v*_)/Math.PI,b=.245,x=e=>Math.max(0,Math.min(1,e)),S=(e,t,n)=>{let r=x((n-e)/(t-e));return r*r*(3-2*r)};function C(e,t,n){let r=x((n-e)/(t-e));return(t-e)*r*r*r*(1-.5*r)+Math.max(0,n-t)}var w=.78,ee=a/(C(c,l,p)-C(u,p,p));function T(e){let t=Math.min(e,m),n=C(c,l,t),r=w*C(u,d,t),i=1.78*C(d,m,t);return ee*(n+r-i)}var E=T(m);function te(e,t,n){let r=5.300000000000001,i=x((e-g)/r),a=i*i*(3-2*i),o=i*i*i*(1-.5*i),s=n*5.6,c=t*r;return{offset:(a-1)*s+(o-.5)*c,travel:a*s+o*c}}function D(e){let t=e<f,n=t?d:f,r=(t?f:m)-n,i=x((e-n)/r),a=i*i*(3-2*i);return t?y*a+b*r*i*i*(i-1):y+(1-y)*a+b*r*i*(1-i)*(1-i)}function ne(e){if(e===v)return f;let t=1-2*Math.atan(e*_)/Math.PI,n=d,r=m;for(let e=0;e<42;e++){let e=(n+r)*.5;D(e)<t?n=e:r=e}return(n+r)*.5}function O(e,n=v){let r=e-t,i=S(h,15.6,r),a=D(e),s=ne(n),c=e-s,l=S(-.8,-.16,c),u=.46*S(15.83,16.78,r)+.54*S(16.22,17.19,r),f=1-.8*S(15.22,16.82,r),p=(1-.86*S(15.82,17.12,r))**2,m=S(16.91,17.28,r),g=.055*S(15.87,16.96,r)+.3*S(16.55,19.23,r)+.645*S(18.58,22.72,r),_=.31*(1-S(.02,.36,c))+.69*2**(-Math.max(0,c-.05)/2.08),y=.08+.92*2**(-Math.max(0,c-.06)/.76);return{depth:T(e)+(o-E)*i,pitch:(a-1)*Math.PI/2,focalScale:1+.1200000000000001*(1-i)-.092*Math.sin(Math.PI*i),field:(1-.25*S(-1.7,-.23,c))*(1-.4*S(s-t+.56,9.069999999999999,r))*(1-S(14.75,15.6,r)),shadow:.36*S(16.79,17.28,r)+.64*S(17.17,18.53,r),bending:.18*S(16.38,17.18,r)+.82*S(17.18,20.17,r),flare:l*(1-S(h,14.9,r)),reflections:S(d,5.0600000000000005,e)*S(-2.98,-1.3,c)*(1-S(8.45,14.6,r)),coolGlare:S(-.38,-.145,c)*(1-S(-.065,.065,c)),whiteHalo:S(-.12,.015,c)*_,sinceEntry:c,streak:S(.013,.111,c)*y*(1-S(8.42,12.75,r)),beacon:l*p*(1-m),collapse:u,envelope:f,push:i,infall:g,nebula:g<1?S(.08,.88,i):0,dust:S(19.15,23.85,r),stars:.21*S(17.95,19.27,r)+.79*S(19.52,23.85,r),magnitude:S(19.64,23.7,r),dawn:S(19.35,23.9,r)}}function k(e,t){let n=Math.min(1.9,t+.18);return n+(t+1-n)*e}function A(e,t){let n=t*e.focalScale,r=e.pitch;return{aperture:n,depth:e.depth,sinPitch:Math.sin(r),cosPitch:Math.cos(r)}}function re(e,t){return s/(s-e.depth)*(t/e.aperture)}function j(e,t){let n=e?0:26,r=e?`playing`:`idle`;function a(e){Number.isFinite(e)&&(n=Math.min(i,Math.max(0,Math.round(e)))/60,r=`paused`,t())}return{get time(){return n},get frame(){return Math.round(n*60)},get state(){return r},get active(){return r!==`idle`},seek:a,step(e){a(Math.round(n*60)+e)},toggle(){r===`playing`?r=`paused`:((r===`idle`||n===26)&&(n=0),r=`playing`,t())},skip(){n=26,r=`idle`},advance(e){if(r===`idle`)return e;if(r===`paused`)return 0;let t=Math.min(e,26-n);return n+=t,n===26&&(r=`idle`),e-t}}}var M=`uniform vec3 entranceCamera; // travel, previous travel, foreground gain
 uniform vec4 entranceView; // pitch sine and cosine at the current and previous exposure
