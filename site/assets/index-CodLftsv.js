@@ -215,7 +215,7 @@ void main() {
   }
   color = vec4(display * mask,1.0);
 }
-`,t=[3.2,6.14,9.08,12.02,14.96,17.9],n=1/32,r=1440,i=1.18,a=27.4,o=.15,s=.65,c=3.2,l=10.1,u=10.2,d=1.12,f=Math.tan(62*Math.PI/360),p=e=>Math.max(0,Math.min(1,e)),m=(e,t,n)=>{let r=p((n-e)/(t-e));return r*r*(3-2*r)};function h(e,t,n){let r=p((n-e)/(t-e));return(t-e)*r*r*r*(1-.5*r)+Math.max(0,n-t)}var g=h(o,s,l)-h(c,l,l);function _(e){let t=1-2*Math.atan(e*d)/Math.PI;return c+6.8999999999999995*(.5-Math.sin(Math.asin(1-2*t)/3))}function v(e,t=f){let n=m(u,15.6,e),r=Math.min(e,l),a=(h(o,s,r)-h(c,l,r))/g,d=m(c,l,e),p=_(t),v=e-p,y=m(-.8,-.16,v),b=m(14.45,17.12,e);return{depth:i*a+17.28*n,pitch:(d-1)*Math.PI/2,focalScale:1+.1200000000000001*(1-n)-.092*Math.sin(Math.PI*n),field:(1-.55*m(p+.56,10.899999999999999,e))*(1-m(14.75,15.6,e)),cloud:m(4.2,10.4,e)*(1-m(20.05,23.85,e)),shadow:m(16.72,17.62,e),shadowScale:m(16.72,18.23,e),bending:m(17.91,20.25,e),flare:y*(1-m(u,14.9,e)),reflections:m(-1,-.36,v)*(1-m(10.28,14.6,e)),coolGlare:m(-.46,-.045,v)*(1-m(.025,.27,v)),sinceEntry:v,streak:m(.045,.23,v)*(1-m(10.42,13.4,e)),beacon:y*(1-m(16.52,17.18,e)),collapse:b,envelope:m(13.95,15.45,e)*(1-m(16.45,17.38,e)),dust:m(20.7,23.85,e),stars:m(20.35,23.85,e),magnitude:m(20.4,23.7,e),dawn:m(19.01,23.9,e)}}function y(e,t){let n=t*e.focalScale,r=e.pitch;return{aperture:n,depth:e.depth,sinPitch:Math.sin(r),cosPitch:Math.cos(r)}}function b(e,t){return a/(a-e.depth)*(t/e.aperture)}function x(e,t){let n=e?0:24,i=e?`playing`:`idle`;function a(e){Number.isFinite(e)&&(n=Math.min(r,Math.max(0,Math.round(e)))/60,i=`paused`,t())}return{get time(){return n},get frame(){return Math.round(n*60)},get state(){return i},get active(){return i!==`idle`},seek:a,step(e){a(Math.round(n*60)+e)},toggle(){i===`playing`?i=`paused`:((i===`idle`||n===24)&&(n=0),i=`playing`,t())},skip(){n=24,i=`idle`},advance(e){i===`playing`&&(n=Math.min(24,n+e),n===24&&(i=`idle`))}}}var S=`uniform vec3 entranceCamera; // travel, previous travel, foreground gain
+`,t=[3.2,6.14,9.08,12.02,14.96,17.9],n=1/32,r=1440,i=1.18,a=27.4,o=.15,s=.65,c=3.2,l=10.1,u=10.2,d=1.12,f=Math.tan(62*Math.PI/360),p=e=>Math.max(0,Math.min(1,e)),m=(e,t,n)=>{let r=p((n-e)/(t-e));return r*r*(3-2*r)};function h(e,t,n){let r=p((n-e)/(t-e));return(t-e)*r*r*r*(1-.5*r)+Math.max(0,n-t)}var g=h(o,s,l)-h(c,l,l);function _(e){let t=1-2*Math.atan(e*d)/Math.PI;return c+6.8999999999999995*(.5-Math.sin(Math.asin(1-2*t)/3))}function v(e,t=f){let n=m(u,15.6,e),r=Math.min(e,l),a=(h(o,s,r)-h(c,l,r))/g,d=m(c,l,e),p=_(t),v=e-p,y=m(-.8,-.16,v),b=m(14.45,17.12,e);return{depth:i*a+17.28*n,pitch:(d-1)*Math.PI/2,focalScale:1+.1200000000000001*(1-n)-.092*Math.sin(Math.PI*n),field:(1-.25*m(p-1.7,p-.23,e))*(1-.4*m(p+.56,10.899999999999999,e))*(1-m(14.75,15.6,e)),cloud:m(4.2,10.4,e)*(1-m(20.05,23.85,e)),shadow:m(16.72,17.62,e),shadowScale:m(16.72,18.23,e),bending:m(17.91,20.25,e),flare:y*(1-m(u,14.9,e)),reflections:m(-1.92,-1.1,v)*(1-m(10.28,14.6,e)),coolGlare:m(-.225,-.145,v)*(1-m(.013,.095,v)),sinceEntry:v,streak:m(.015,.115,v)*(1-m(10.42,13.4,e)),beacon:y*(1-m(16.52,17.18,e)),collapse:b,envelope:m(13.95,15.45,e)*(1-m(16.45,17.38,e)),dust:m(20.7,23.85,e),stars:m(20.35,23.85,e),magnitude:m(20.4,23.7,e),dawn:m(19.01,23.9,e)}}function y(e,t){let n=t*e.focalScale,r=e.pitch;return{aperture:n,depth:e.depth,sinPitch:Math.sin(r),cosPitch:Math.cos(r)}}function b(e,t){return a/(a-e.depth)*(t/e.aperture)}function x(e,t){let n=e?0:24,i=e?`playing`:`idle`;function a(e){Number.isFinite(e)&&(n=Math.min(r,Math.max(0,Math.round(e)))/60,i=`paused`,t())}return{get time(){return n},get frame(){return Math.round(n*60)},get state(){return i},get active(){return i!==`idle`},seek:a,step(e){a(Math.round(n*60)+e)},toggle(){i===`playing`?i=`paused`:((i===`idle`||n===24)&&(n=0),i=`playing`,t())},skip(){n=24,i=`idle`},advance(e){i===`playing`&&(n=Math.min(24,n+e),n===24&&(i=`idle`))}}}var S=`uniform vec3 entranceCamera; // travel, previous travel, foreground gain
 uniform vec4 entranceView; // pitch sine and cosine at the current and previous exposure
 uniform vec4 entranceLens; // field slope, previous slope, cloud gain, shadow growth
 uniform vec4 entranceBeacon; // core gain, wide scatter, collapse progress, fading photosphere
@@ -335,47 +335,49 @@ vec3 entrancePrismLight(vec2 screen,vec2 source,float approach) {
 
   float sinceEntry=entrancePrism.w;
   float offAxis=clamp(source.y,0.0,1.65);
-  float warm=smoothstep(.04,.29,sinceEntry);
+  float warm=smoothstep(.023,.138,sinceEntry);
 
-  // A low, shallow bowl is visible before the star. Its lower edge sweeps down
-  // and leaves the frame while the tall glass reflection takes over.
-  float pre=1.0-smoothstep(-.61,.02,sinceEntry);
+  // The top of a diffuse reflection rises out of the bottom of the frame.
+  // It is a broad, filled cap with a softer falloff on its lower side.
+  float pre=1.0-smoothstep(-1.04,-.41,sinceEntry);
   float x=screen.x;
   float y=screen.y;
-  float cupY=-.47-.19*smoothstep(-.97,-.31,sinceEntry)+.49*x*x;
-  float cup=(y-cupY)/(.16+.088*pre);
-  float cupEdge=exp2(-cup*cup-1.90*x*x);
-  vec3 light=mix(vec3(.62,.53,.44),vec3(.41,.55,.49),smoothstep(-.06,.32,cup))
-            *cupEdge*.026*pre;
+  float capY=-.42+.115*smoothstep(-1.89,-1.28,sinceEntry)
+                  -.20*smoothstep(-1.16,-.36,sinceEntry)-.31*x*x;
+  float fromCap=y-capY;
+  float cap=fromCap/mix(.39,.085,smoothstep(-.06,.07,fromCap));
+  float capLight=exp2(-cap*cap-1.88*x*x);
+  vec3 light=vec3(.49,.48,.45)*capLight*.055*pre;
 
   // A soft patch near the upper edge is an independent reflection.
-  vec2 teal=vec2(x/.32,(y-.63+.19*smoothstep(-.97,-.23,sinceEntry))/.15);
-  light+=vec3(.17,.49,.42)*exp2(-dot(teal,teal))*.024*pre;
+  vec2 teal=vec2(x/.28,(y-.49+.16*smoothstep(-1.62,-.70,sinceEntry))/.13);
+  light+=vec3(.13,.38,.36)*exp2(-dot(teal,teal))*.027*pre;
 
   // The oblique reflection stretches vertically as the source crosses the top.
   // A broad rust inner edge and a soft cyan outer edge overlap imperfectly.
-  float glass=smoothstep(-.68,-.18,sinceEntry);
-  vec2 center=vec2(0.0,.28-.29*offAxis+.11*approach);
-  vec2 ellipse=vec2(.91+.14*warm, .65+.28*glass+.22*approach);
+  float glass=smoothstep(-.67,-.23,sinceEntry);
+  vec2 center=vec2(0.0,.265-.25*offAxis+.085*approach);
+  vec2 ellipse=vec2(.84+.19*glass+.09*warm,.60+.34*glass+.06*warm+.18*approach);
   vec2 q=(screen-center)/ellipse;
   float d=length(vec2(q.x*(1.0+.13*q.y),q.y))-1.0;
   float sides=smoothstep(.15,.71,abs(q.x));
-  float aperture=clamp(.22+.58*sides-.40*q.y,0.0,1.0);
-  float innerBand=(d+.045)/(.165-.043*warm);
-  float outerBand=(d-.065)/(.114+.028*approach);
+  float aperture=clamp(.14+.65*sides-.49*q.y,0.0,1.0);
+  float innerBand=(d+.041)/(.168-.054*warm);
+  float outerBand=(d-.067)/(.117-.032*warm+.023*approach);
   float broad=exp2(-innerBand*innerBand);
   float fringe=exp2(-outerBand*outerBand);
-  light+=glass*aperture*(broad*mix(vec3(.36,.39,.33),vec3(.59,.33,.22),warm)*.034
-                        +fringe*vec3(.17,.39,.43)*.026);
+  float rimGain=1.0-.47*smoothstep(.18,.88,sinceEntry);
+  light+=glass*aperture*rimGain*(broad*mix(vec3(.34,.36,.24),vec3(.54,.28,.16),warm)*.030
+                                +fringe*vec3(.12,.35,.43)*.024);
 
   // Rose appears low during the blue flash. A vertical pair of faint amber
   // ghosts then drifts back along the axis as the source settles.
-  float rose=smoothstep(-.52,-.13,sinceEntry)*(1.0-smoothstep(.20,.61,sinceEntry));
-  vec2 rosy=vec2(x/.32,(y+.89-.12*warm)/.24);
-  light+=vec3(.73,.36,.37)*exp2(-dot(rosy,rosy))*.037*rose;
-  float echo=warm*(1.0-smoothstep(.53,1.61,sinceEntry));
-  vec2 amber=vec2(x/.18,(y+.68+.09*offAxis)/.23);
-  vec2 gold=vec2(x/.12,(y+.35+.13*offAxis)/.135);
+  float rose=smoothstep(-.29,-.125,sinceEntry)*(1.0-smoothstep(.035,.23,sinceEntry));
+  vec2 rosy=vec2(x/.39,(y+.91-.075*warm)/.21);
+  light+=vec3(.67,.35,.39)*exp2(-dot(rosy,rosy))*.061*rose;
+  float echo=smoothstep(.12,.29,sinceEntry)*(1.0-smoothstep(.32,.81,sinceEntry));
+  vec2 amber=vec2(x/.16,(y+.67+.07*offAxis)/.215);
+  vec2 gold=vec2(x/.10,(y+.38+.10*offAxis)/.14);
   light+=echo*(vec3(.65,.35,.17)*exp2(-dot(amber,amber))*.027
               +vec3(.58,.43,.18)*exp2(-dot(gold,gold))*.013);
   return light*gain;
@@ -432,10 +434,15 @@ vec3 entranceStarlight(vec2 screen) {
   light+=vec3(.85,.93,1.0)*smear*.24*shine*(1.0-.66*approach);
   float veil=.058*entranceMoffat(r2,.52,2.25)+.027*entranceMoffat(r2,1.10,2.35);
   light+=mix(vec3(.90,.85,.78),vec3(.56,.72,1.0),coolExposure)*veil*shine;
-  // The first exposure lifts the surrounding blacks, then settles into the white core.
-  vec2 spillXY=d*vec2(.94,.78);
-  float spill=entranceMoffat(dot(spillXY,spillXY),.98,1.90)*.147;
-  light+=vec3(.42,.58,.85)*spill*coolExposure;
+  // A wide pale reflection peaks first, then gives way to a more localized blue wash.
+  float sinceEntry=entrancePrism.w;
+  float pale=smoothstep(-.61,-.282,sinceEntry)*(1.0-smoothstep(-.220,-.127,sinceEntry));
+  vec2 paleXY=d*vec2(.94,.69);
+  float wideSpill=entranceMoffat(dot(paleXY,paleXY),1.34,1.85);
+  light+=vec3(.68,.76,.83)*wideSpill*.171*pale;
+  vec2 blueXY=d*vec2(1.05,.83);
+  float blueSpill=entranceMoffat(dot(blueXY,blueXY),1.02,1.87);
+  light+=vec3(.30,.54,.95)*blueSpill*.154*coolExposure;
   vec2 hot=d+vec2(.027,-.021)*clamp(fieldRadius+.28,0.0,1.0);
   vec2 cool=d-vec2(.033,.012)*clamp(fieldRadius+.32,0.0,1.0);
   light+=shine*(vec3(.84,.49,.29)*.079*entranceMoffat(dot(hot,hot),.065,2.4)
