@@ -151,6 +151,8 @@ void main() {
   vec2 shift = displacement(screen, shadowRadius);
   vec2 sampleScreen = screen + shift;
   vec3 ray = sceneRay(sampleScreen, lensOn);
+  vec3 rayDx = vec3(0.0), rayDy = vec3(0.0);
+  if (meteorCount>0) { rayDx=dFdx(ray); rayDy=dFdy(ray); }
   vec2 uv = skyUV(ray);
   vec3 gasRay = dustDirection(ray);
   vec2 gasUV = skyUV(gasRay);
@@ -171,11 +173,25 @@ void main() {
   } else {
     vec3 light = vec3(0);
     vec3 foreground = vec3(0);
-    if ((layers & 2) != 0 && entranceLight.x>0.0) light += entranceLight.x * diffuseLight(gasRay, sampleScreen, dx, dy);
+    vec3 diffuseSky = vec3(0.0);
+    if ((layers & 2) != 0 && entranceLight.x>0.0) {
+      diffuseSky = entranceLight.x * diffuseLight(gasRay,sampleScreen,dx,dy);
+      light += diffuseSky;
+    }
     if (((layers & 1) != 0 || eventStarOnly) && starStyle.x > 0.0 && entranceLight.y>0.0) {
       vec3 stars = useCatalog ? texelFetch(starField,ivec2(gl_FragCoord.xy),0).rgb
                               : legacyStars(uv,dx,dy,length(gl_FragCoord.xy - 0.5 * resolution));
       light += stars * starStyle.x * entranceLight.y;
+    }
+    if (!lensOn || gap >= 0.0) {
+      for (int i=0;i<meteorCount;i++) light += meteorRadiance(ray,i*4,rayDx,rayDy);
+      if (skyMemoryCount>0 || skyEvents[0].w>=0.0 || skyEvents[1].w>=0.0 || skyEvents[2].w>=0.0 || skyEvents[3].w>=0.0) {
+        light+=skyEventRadiance(ray,diffuseSky);
+        if(skyEvents[0].w>=0.0) {
+          vec4 dust=skyDust(sceneRay(screen,false),diffuseSky);
+          light=light*dust.a+dust.rgb;
+        }
+      }
     }
     if (lensOn) light *= 1.0 + entranceOptics.y * rim.x * exp(-abs(gap) * cssHeight / (2.0 * rim.y));
     if (lensOn && (layers & 4) != 0 && dawnLight.x > 0.0) light += entranceLight.z * dawnRadiance(screen, shadowRadius, gap, edge);
@@ -185,17 +201,6 @@ void main() {
       light += entranceLight.z * dawnEffect(screen / shadowRadius, 2.0 / (resolution.y * shadowRadius), style, 0);
     }
     if (lensedDawnStyle.x > 0.0) light += entranceLight.z * lensedDawn(screen,shadowRadius,gap,dx,dy);
-    if (!lensOn || gap >= 0.0) {
-      for (int i=0;i<meteorCount;i++) light += meteorRadiance(ray,i*4);
-      if (skyMemoryCount>0 || skyEvents[0].w>=0.0 || skyEvents[1].w>=0.0 || skyEvents[2].w>=0.0 || skyEvents[3].w>=0.0) {
-        vec3 echoDust=skyEvents[3].w>=0.0 && dot(ray,skyEvents[3].xyz)>.949 ? diffuseLight(gasRay,sampleScreen,dx,dy) : vec3(0.0);
-        light+=skyEventRadiance(ray,echoDust);
-        if(skyEvents[0].w>=0.0) {
-          vec4 dust=skyDust(sceneRay(screen,false),light);
-          light=light*dust.a+dust.rgb;
-        }
-      }
-    }
     if (entranceCamera.z>0.0 || entranceBeacon.w>0.0) {
       vec3 worldRay=entranceRay(screen,entranceLens.x,entranceView.xy);
       if (entranceBeacon.w>0.0) {
@@ -610,71 +615,75 @@ float detailRidge(vec3 p,float width) {
   return eventStripe(eventValue(p)-.51,width);
 }
 
-// Three drifting folds create near/far separation. Radiance and
-// transmittance are integrated separately over the existing sky.
-vec4 skyDust(vec3 ray,vec3 sky) {
+// Each foreground fold has its own drift, crest and gaps.
+vec4 skyDust(vec3 ray,vec3 illumination) {
   vec4 dust=skyEvents[0],style=skyStyle[0];
-  if(dust.w<0.0 || dot(ray,dust.xyz)<.973) return vec4(0,0,0,1);
-  vec2 p=eventCoordinates(ray,dust.xyz,style.z)/(.132*style.y);
-  if(dot(p,p)>3.6) return vec4(0,0,0,1);
-  float exposure=smoothstep(0.0,.23,dust.w)*(1.0-smoothstep(.65,1.0,dust.w));
+  if(dust.w<0.0 || dot(ray,dust.xyz)<.958) return vec4(0,0,0,1);
+  vec2 p=eventCoordinates(ray,dust.xyz,style.z)/(.128*style.y);
+  float exposure=smoothstep(.02,.26,dust.w)*(1.0-smoothstep(.65,1.0,dust.w));
   vec3 light=vec3(0);
   float transmission=1.0;
   for(int i=0;i<3;i++) {
     float j=float(i);
-    float speed=mix(.93,.31,j*.5);
-    vec2 q=p-vec2(speed,.10+.04*j)*(dust.w-.50);
-    vec3 n=vec3(q*j*.39+q,style.x*31.9+j*8.2);
-    float fold=q.y+.32*q.x+.23*(eventValue(n*2.3)-.5)+.29*(j-1.0);
-    float ends=1.0-smoothstep(.53,1.46,length(q*vec2(.85,1.10)));
-    float cloud=smoothstep(.24,.76,eventValue(n*3.8));
-    float lines=detailRidge(n*vec3(5.4,19.6,3.7),.22);
-    float density=eventStripe(fold,.123+.022*j)*(.22+.78*cloud)*ends;
-    float edge=eventStripe(fold+.069,.055+.018*j)*ends*(.14+.86*lines)*cloud;
-    float tau=exposure*density*style.w*(.93-.17*j);
-    vec3 tint=mix(vec3(.50,.62,.78),vec3(.88,.68,.48),.26+.27*j);
-    vec3 ambient=vec3(.018)+.32*min(sky,vec3(.40));
-    light+=transmission*exposure*tint*ambient*edge*(.83-.16*j);
+    float speed=mix(.96,.35,j*.5);
+    vec2 q=p-vec2(speed,.10+.04*j)*(dust.w-.48);
+    vec3 n=vec3(q,style.x*31.9+j*8.2);
+    float coarse=eventValue(n*vec3(2.5,3.4,1.3));
+    float pockets=eventValue(n*vec3(5.5,2.8,2.1)+coarse);
+    float curl=q.y+.27*q.x+.16*sin(3.7*q.x+j*2.1)
+      +.31*(coarse-.5)+.23*(j-1.0);
+    float ends=1.0-smoothstep(.24,1.30,length(q*vec2(.98,1.22)));
+    float gaps=smoothstep(.22,.67,.7*pockets+.3*coarse);
+    float grain=detailRidge(n*vec3(8.2,15.8,2.7)+1.7*coarse,.19);
+    float density=eventStripe(curl,.135+.026*j)*gaps*ends;
+    float crest=eventStripe(curl+.052+.06*pockets,.030+.022*coarse);
+    float shoulder=eventStripe(curl-.017,.18)*(.30+.70*grain);
+    float tau=exposure*density*style.w*(.56-.09*j);
+    vec3 tint=mix(vec3(.47,.56,.70),vec3(.91,.74,.57),.22+.29*j);
+    vec3 ambient=vec3(.038)+.21*min(illumination,vec3(.32));
+    light+=transmission*exposure*style.w*tint*ambient*ends*gaps
+      *(.69*crest*(.24+.76*grain)+.27*shoulder);
     transmission*=exp(-tau);
   }
   return vec4(light,transmission);
 }
 
-// The cavities are illuminated walls of dusty funnels. The star itself
-// uses the ordinary catalog point-spread and lens projection.
+// Illumination grows through porous cavity walls and down two unequal jets.
+// The catalog point source owns the bright central core.
 vec3 newbornLight(vec2 p,vec4 style,float phase) {
-  vec2 q=p/.051;
-  if(dot(q,q)>1.72) return vec3(0);
-  float gain=smoothstep(.015,.27,phase)*(1.0-smoothstep(.53,1.0,phase));
+  vec2 q=p/.043;
+  float support=1.0-smoothstep(.87,1.57,length(q));
+  float gain=smoothstep(.025,.28,phase)*(1.0-smoothstep(.57,1.0,phase));
   float reveal=smoothstep(.18,.70,phase);
+  if(support<=0.0) return vec3(0);
   vec3 light=vec3(0);
   if(gain>0.0) {
     vec3 seed=vec3(14.1,32.7,8.9)*style.x;
     float transmission=1.0;
     for(int i=0;i<8;i++) {
-      vec3 x=vec3(q,(float(i)-3.5)*.24);
+      vec3 x=vec3(q,(float(i)-3.5)*.185);
       float h=abs(x.y);
-      float asym=x.y>0.0 ? .81 : 1.21;
-      float lobe=h*asym;
-      float material=eventValue(x*vec3(4.3,5.7,5.1)+seed);
-      float ridge=detailRidge(x*vec3(10.8,8.2,12.6)+seed+material*2.3,.19);
-      float cavity=.069+.43*pow(clamp(lobe,0.0,1.0),.83);
-      float lateral=length(vec2(x.x-.20*x.y-.21*x.z,x.z*.80));
-      float wall=eventStripe(lateral-cavity+.09*(material-.5),.102);
-      float bounds=(1.0-smoothstep(.61,1.12,lobe+.18*(material-.5)))*smoothstep(.055,.21,h);
-      float open=smoothstep(.035,.24,lobe-.13*(1.0-reveal));
-      float lane=eventStripe(x.y+.15*x.x,.10)*eventStripe(lateral,.53);
-      float gas=wall*bounds*(.24+.76*material);
-      float nearSide=smoothstep(-.74,.26,-x.z);
-      float wallLight=gas*(.20+.80*ridge)*open*(.42+.58*nearSide);
-      float jet=eventStripe(lateral,.047)*bounds;
-      float knot=eventStripe(h-(.22+.65*phase),.125)*smoothstep(.26,.77,material);
-      vec3 color=mix(vec3(.57,.69,.91),vec3(.98,.62,.33),smoothstep(-.26,.17,x.y));
-      light+=transmission*(color*wallLight*.45+vec3(.65,.77,1.0)*jet*knot*.54);
-      transmission*=exp(-.85*lane-.17*gas);
+      float lobe=h*(x.y>0.0 ? .86 : 1.22);
+      float material=eventValue(x*vec3(4.3,4.8,4.3)+seed);
+      float wisps=detailRidge(x*vec3(9.8,6.6,8.1)+seed+material*2.7,.145);
+      float cavity=.047+.40*pow(min(lobe,1.3),.70);
+      float skew=.12*x.y+.11*x.y*x.y+.24*x.z;
+      float lateral=length(vec2(x.x-skew,x.z*.88));
+      float wall=eventStripe(lateral-cavity+.13*(material-.5),.078+.050*material);
+      float bounds=(1.0-smoothstep(.54,1.20,lobe+.18*(material-.5)))*smoothstep(.055,.24,h);
+      float open=smoothstep(.04,.28,lobe-.19*(1.0-reveal));
+      float lane=eventStripe(x.y+.17*x.x,.076)*eventStripe(lateral,.39);
+      float gas=wall*bounds*smoothstep(.26,.72,material);
+      float edge=gas*(.27+.73*wisps)*open*(.39+.61*(1.0-smoothstep(-.33,.42,x.z)));
+      float jet=eventStripe(lateral,.037+.013*lobe)*bounds;
+      float pulse=lobe-(.12+.93*phase);
+      float knot=eventStripe(pulse+.08,.092)*material+.55*eventStripe(pulse+.33,.078)*wisps;
+      vec3 color=mix(vec3(.53,.64,.84),vec3(.98,.72,.48),smoothstep(-.30,.35,x.y));
+      light+=transmission*(color*edge*.32+vec3(.69,.80,1.0)*jet*knot*.52);
+      transmission*=exp(-.78*lane-.29*gas);
     }
   }
-  light*=gain*style.w;
+  light*=support*gain*style.w;
   if(!useCatalog) {
     float core=eventStripe(length(p),eventPixel*1.42);
     light+=vec3(.91,.87,.77)*core*reveal*.54;
@@ -682,90 +691,99 @@ vec3 newbornLight(vec2 p,vec4 style,float phase) {
   return light;
 }
 
+// Expand unevenly along different directions. The two slow shear zones
+// leave the clumps attached to the same flow as the debris grows.
 vec3 skewEjecta(vec3 x,float age,vec3 seed,int profile) {
-  float radius=max(.09,length(x));
-  float sector=eventValue(x/radius*2.7+seed);
-  float lobe=.71+.43*sector+.26*smoothstep(-.4,.76,x.y/radius);
-  float elongate=profile==1 ? .56 : .31;
-  vec3 cell=x/(.77+age*.57*lobe);
-  cell.y*=1.0-elongate*smoothstep(.04,.60,x.y);
-  float curl=(profile==3 ? 1.0 : .55)*age;
+  vec3 direction=x/max(.095,length(x));
+  float sector=eventValue(direction*2.35+seed);
+  float jet=smoothstep(.24,.91,dot(direction,vec3(.63,.70,.29)));
+  float counter=smoothstep(.25,.94,dot(direction,vec3(-.88,.21,-.42)));
+  float speed=.36+.73*sector+(profile==1 ? 1.32 : 1.08)*jet+.49*counter;
+  vec3 cell=x/(.81+age*.53*speed);
+  cell.xy-=age*(vec2(.18,.15)*jet+vec2(-.12,.04)*counter);
+  float curl=(profile==3 ? 1.0 : .45)*age;
   for(int i=0;i<2;i++){
     float j=float(i);
-    vec3 pivot=vec3(.35-.68*j,-.27+.54*j,.19-.32*j)+.10*(seed.xzy/12.0-.7);
+    vec3 pivot=vec3(.48-.87*j,-.22+.59*j,.19-.59*j)+.10*(seed.xzy/12.0-.7);
     vec3 v=cell-pivot;
-    float twist=(1.0-2.0*j)*curl*2.45*exp2(-1.78*dot(v,v));
+    float twist=(1.0-2.0*j)*curl*1.32*exp2(-2.7*dot(v,v));
     float c=cos(twist),s=sin(twist);
-    cell=pivot+vec3(c*v.x-s*v.y,s*v.x+c*v.y,v.z+.17*s*v.x);
+    cell=pivot+vec3(c*v.x-s*v.y,s*v.x+c*v.y,v.z+.36*s*v.x);
   }
   return cell;
 }
 
-// A hot, irregular forward shock and cooler clumpy ejecta share the same
-// expanding volume. Integrate the near folds before the far folds.
+// Local fronts and strands have different curvature and penetration depths.
+// Once the diffuse ejecta cool, only the thin edges and knots stay visible.
 vec3 novaDebris(vec2 p,float phase,vec4 style,int profile) {
-  float wake=smoothstep(.060,.132,phase);
-  float extent=1.0-exp2(-4.0*smoothstep(.054,.69,phase));
-  float radius=mix(.010,.064,extent);
-  vec2 q=p/radius;
-  float support=1.0-smoothstep(1.15,1.93,length(q));
+  float wake=smoothstep(.062,.147,phase);
+  float age=smoothstep(.070,.88,phase);
+  float extent=1.0-exp2(-3.2*smoothstep(.073,.80,phase));
+  vec2 q=p/mix(.006,.061,extent);
+  float support=1.0-smoothstep(1.42,1.96,length(q));
   if(wake<=0.0 || support<=0.0) return vec3(0);
   vec3 seed=style.x*vec3(11.2,23.9,38.5);
-  float age=smoothstep(.056,.78,phase);
-  float ageGlow=mix(1.0,.35,smoothstep(.23,1.0,phase));
+  float cooling=smoothstep(.22,.95,phase);
   float transmittance=1.0;
   vec3 light=vec3(0);
   for(int i=0;i<10;i++){
-    vec3 x=vec3(q,(float(i)-4.5)*.29);
+    vec3 x=vec3(q,(float(i)-4.5)*.255);
     vec3 gas=skewEjecta(x,age,seed,profile);
     float r=length(gas);
-    if(r>1.48) continue;
+    if(r>=1.56) continue;
+    vec3 direction=gas/max(r,.09);
     float coarse=eventValue(gas*3.1+seed);
-    float folds=eventValue(gas*vec3(6.8,8.4,5.2)+seed+coarse);
-    float grains=eventValue(gas*18.5+seed+folds);
-    float knots=smoothstep(.38,.76,.55*folds+.26*coarse+.19*grains);
-    float sector=eventValue(normalize(x+vec3(.013))*3.9+seed+19.4);
-    float edge=1.0-smoothstep(.92,1.36,r+.42*(.53-coarse));
-    float front=eventStripe(r-.74-.33*(coarse-.45),.21+.075*sector);
-    float rupture=smoothstep(.34,.79,sector+.28*gas.x+.15*(grains-.5));
-    float ribbons=eventStripe(folds+.19*(coarse-.50)-.54,.137);
-    float shell=edge*front*rupture*(.15+.85*knots);
-    float interior=edge*(.25+.37*coarse)*knots*eventStripe(r-.46,.39);
-    float pockets=smoothstep(.35,.69,.51*coarse+.30*sector+.19*grains);
-    float filament=edge*ribbons*knots*pockets*(.19+.81*front);
-    float temperature=clamp(.85*front*rupture+.29*grains+.23*interior-.33*age,0.0,1.0);
-    vec3 copper=mix(vec3(.53,.25,.40),vec3(.93,.57,.30),coarse);
-    vec3 ice=mix(vec3(.31,.54,.89),vec3(.78,.91,1.0),temperature);
-    vec3 color=mix(copper,ice,temperature);
-    float density=.66*interior+.44*shell;
-    float absorbed=1.0-exp(-density*.86);
-    light+=transmittance*(color*(.30*absorbed+.29*shell+.52*filament)+.028*temperature*filament);
-    transmittance*=1.0-absorbed;
+    float sector=eventValue(direction*3.0+seed+7.8);
+    float fissures=eventValue(gas*vec3(5.2,7.6,5.4)+seed+coarse*1.65);
+    float grains=eventValue(gas*16.1+seed+fissures*1.28);
+    float front=.66+.44*sector+.22*(coarse-.5)+.10*direction.x;
+    float rupture=smoothstep(-.63,-.03,dot(direction,vec3(.67,.64,-.37))
+      +.45*(sector-.48));
+    float fragment=smoothstep(.29,.72,.57*sector+.43*fissures+.14*direction.y)
+      *mix(.13,1.0,rupture);
+    float edge=1.0-smoothstep(1.13,1.56,r);
+    float shocked=eventStripe(r-front,.057+.102*coarse);
+    float fingers=eventStripe(fissures-.49+.17*(coarse-.5),.095+.04*grains);
+    float holes=smoothstep(.30,.69,.68*coarse+.32*grains);
+    float filament=eventStripe(r-front-.25-.16*sector,.067)
+      *smoothstep(.56,.81,.62*sector+.38*fissures)*fingers*age;
+    float strand=(shocked+.65*filament)*fragment*fingers*holes;
+    float knots=eventStripe(r-front+.17,.25)*holes*mix(.34,1.0,rupture)
+      *smoothstep(.48,.80,.64*fissures+.36*grains);
+    float inside=eventStripe(r-.43-.16*sector,.34)*holes*fragment;
+    float density=edge*(.47*inside+.24*shocked*fragment);
+    float temperature=smoothstep(.29,.81,.48*sector+.35*grains+.29*shocked-.26*cooling);
+    vec3 warm=mix(vec3(.62,.34,.36),vec3(.99,.59,.33),coarse);
+    vec3 cold=mix(vec3(.39,.51,.73),vec3(.76,.89,1.0),grains);
+    vec3 color=mix(warm,cold,temperature);
+    light+=transmittance*edge*color*(.88*strand+.48*knots+.10*inside*(1.0-.87*cooling));
+    transmittance*=exp(-density);
   }
-  return light*wake*support*ageGlow*style.w;
+  return light*wake*support*mix(1.0,.37,cooling)*style.w;
 }
 
-// A fixed tilted, clumpy band around the source illuminates in pieces
-// when the ejecta reach it. The band doesn't travel with the shock.
+// Independently oriented, sparse circumstellar knots light up as reached.
 vec3 novaInteraction(vec2 p,float phase,vec4 style) {
   vec2 q=p/.080;
   float arrival=smoothstep(.23,.80,phase);
-  float support=1.0-smoothstep(1.15,1.61,length(q));
+  float support=1.0-smoothstep(1.13,1.58,length(q));
   if(support<=0.0 || arrival<=0.0) return vec3(0);
   vec3 emission=vec3(0);
   for(int i=0;i<6;i++){
     float z=(float(i)-2.5)*.38;
-    vec3 x=vec3(q.x,.68*q.y+.733*z,-.733*q.y+.68*z);
-    vec3 location=x*vec3(5.7,9.0,5.7)+style.x*38.0;
-    float cloud=eventValue(location*.63);
-    float knots=smoothstep(.47,.80,eventValue(location*1.68));
-    float strip=eventStripe(x.y+.17*(cloud-.5),.152);
-    float body=eventStripe(length(x.xz)-.94+.15*(cloud-.5),.19);
-    float hit=smoothstep(.17,.70,arrival+.34*x.z+.20*(cloud-.5));
-    emission+=vec3(1.0,.55+.17*cloud,.28+.19*cloud)*strip*body*knots*hit;
+    vec3 x=vec3(q.x,.61*q.y+.792*z,-.792*q.y+.61*z);
+    vec3 location=x*vec3(5.4,8.6,6.5)+style.x*38.0;
+    float cloud=eventValue(location*.59);
+    float knots=smoothstep(.53,.82,eventValue(location*1.68));
+    float bank=smoothstep(.33,.73,cloud+.16*x.x);
+    float strip=eventStripe(x.y+.21*(cloud-.5)+.082*x.x,.115);
+    float body=eventStripe(length(x.xz*vec2(.92,1.20))-.94+.29*(cloud-.5),.132);
+    float hit=smoothstep(.20,.77,arrival+.29*x.z+.26*(cloud-.5));
+    emission+=vec3(1.0,.64+.12*cloud,.40+.16*cloud)*strip*body*bank*knots*hit;
   }
-  return emission*style.w*.51*arrival*support;
+  return emission*style.w*.69*arrival*support;
 }
+
 
 vec3 novaLight(vec2 p,vec4 style,float phase,int profile) {
   float r=length(p),pixel=max(eventPixel,.00006);
@@ -784,35 +802,38 @@ vec3 novaLight(vec2 p,vec4 style,float phase,int profile) {
   return light;
 }
 
-// The illumination delay is the excess path to stationary sheets.
-// Holes, creases and independent depth let the reflection move through
-// each sheet instead of expanding the material itself.
+// Each static sheet is traversed by a finite pulse of scattered light.
+// Backlit folds appear in separate patches as the path difference grows.
 vec3 echoLight(vec2 p,vec4 style,float phase,vec3 diffuse) {
-  float exposure=smoothstep(.0,.055,phase)*(1.0-smoothstep(.72,1.0,phase));
-  float delay=mix(.0025,.086,phase);
-  vec2 q=p/.148;
-  if(dot(q,q)>2.45) return vec3(0);
+  float exposure=smoothstep(.0,.075,phase)*(1.0-smoothstep(.68,1.0,phase));
+  float delay=mix(.0025,.088,phase);
+  vec2 q=p/.133;
+  float support=1.0-smoothstep(1.21,1.65,length(q));
+  if(exposure<=0.0 || support<=0.0) return vec3(0);
   vec3 light=vec3(0);
   for(int i=0;i<3;i++){
     float j=float(i);
-    vec3 x=vec3(q+vec2(.21*j,-.39*j),style.x*37.0+j*6.2);
-    float broad=eventValue(x*2.65);
-    float folds=detailRidge(x*vec3(5.9,11.7,3.9)+broad*2.2,.22);
-    float z=.025+.025*j+.020*skyHash(j+22.4,style.x)+.035*(broad-.5)
-            +p.x*(.41-.25*j)+p.y*(.22-.15*j);
-    z=max(.006,z);
+    vec2 xy=q+vec2(.23*j,-.32*j);
+    vec3 x=vec3(xy,style.x*37.0+j*6.2);
+    float broad=eventValue(x*2.62);
+    float cells=eventValue(x*vec3(5.6,6.7,3.4)+broad*1.8);
+    float folds=detailRidge(x*vec3(8.6,12.1,4.2)+cells*1.9,.14);
+    float z=.031+.026*j+.017*skyHash(j+22.4,style.x)+.050*(broad-.5)
+            +p.x*(.40-.25*j)+p.y*(.22-.15*j);
+    z=max(.008,z);
     float travelled=length(vec3(p,z))-z;
-    float sheet=q.y+.54*q.x+.24*sin(2.5*q.x+.36*j)-.36*(j-1.0)+.24*(broad-.5);
-    float span=1.0-smoothstep(.57,1.49,length(q*vec2(.87,1.0)));
-    float cloud=eventStripe(sheet,.31+.05*j)*span*smoothstep(.25,.77,broad);
-    float lead=eventStripe(travelled-delay,.0048+.002*j);
-    float wake=eventStripe(travelled-delay+(.013+.003*j),.015+.002*j);
-    vec3 tint=mix(vec3(.49,.66,.86),vec3(.88,.63,.43),.32*j);
-    vec3 environment=vec3(.72)+.40*min(diffuse,vec3(.70));
-    light+=tint*environment*cloud*(.21+.79*folds)*(.47*lead+.18*wake)/(1.0+.26*j);
+    float sheet=xy.y+(.29+.19*j)*xy.x+.33*sin(2.1*xy.x+1.7*j)+.37*(broad-.50)+.10;
+    float gap=smoothstep(.34,.72,.62*broad+.38*cells);
+    float cloud=eventStripe(sheet,.24+.08*cells)*gap;
+    float lead=eventStripe(travelled-delay,.0052+.0024*j+.0026*cells);
+    float wake=eventStripe(travelled-delay+.014,.021+.002*j);
+    vec3 tint=mix(vec3(.54,.67,.84),vec3(.91,.75,.57),.37*j);
+    vec3 environment=vec3(.78)+.25*min(diffuse,vec3(.52));
+    light+=tint*environment*cloud*(.25+.75*folds)*(.65*lead+.15*wake)/(1.0+.31*j);
   }
-  return light*style.w*exposure;
+  return light*style.w*exposure*support;
 }
+
 
 vec3 skyEventRadiance(vec3 ray,vec3 diffuse) {
   vec3 light=vec3(0);
@@ -825,7 +846,7 @@ vec3 skyEventRadiance(vec3 ray,vec3 diffuse) {
     vec4 style=skyStyle[2];
     light+=novaLight(eventCoordinates(ray,burst.xyz,style.z)/style.y,style,burst.w,novaProfile);
   }
-  if(echo.w>=0.0 && dot(ray,echo.xyz)>.946) {
+  if(echo.w>=0.0 && dot(ray,echo.xyz)>.952) {
     vec4 style=skyStyle[3];
     light+=echoLight(eventCoordinates(ray,echo.xyz,style.z)/style.y,style,echo.w,diffuse);
   }
@@ -840,34 +861,43 @@ vec3 skyEventRadiance(vec3 ray,vec3 diffuse) {
 `,Se=`uniform vec4 meteorData[48];
 uniform int meteorCount;
 uniform float meteorPixel;
-vec3 meteorRadiance(vec3 ray, int index) {
+vec3 meteorRadiance(vec3 ray, int index, vec3 rayDx, vec3 rayDy) {
   vec3 meteorOrigin=meteorData[index].xyz, meteorTangent=meteorData[index+1].xyz;
   vec4 meteorShape=meteorData[index+2], meteorPhotometry=meteorData[index+3];
-  float phase = meteorShape.x;
-  if (phase < 0.0) return vec3(0.0);
-  float facing = dot(ray,meteorOrigin);
-  if (facing < .69) return vec3(0.0);
-  float run = meteorShape.y;
-  float u = atan(dot(ray,meteorTangent),facing)/run;
-  float back = phase-u;
-  if (u < -.012 || u > 1.012 || back < -.014 || back > .21) return vec3(0.0);
-  vec3 normal = cross(meteorOrigin,meteorTangent);
-  float actual = dot(ray,normal);
-  float bend = meteorShape.z*sin(3.14159265*clamp(u,0.0,1.0));
-  float lengthEnvelope=smoothstep(-.01,.026,u)*(1.0-smoothstep(.965,1.01,u));
-  float width=meteorPixel*1.35*stellarCore(meteorPhotometry.x,meteorPhotometry.w);
-  float tail=exp2(-23.0*max(back,0.0))*(1.0-smoothstep(.15,.21,back))*smoothstep(-.014,0.0,back);
-  float head=exp2(-26000.0*back*back);
-  float crossDistance=(actual-bend)/width;
-  float tailWidth=mix(.68,1.0,1.0-smoothstep(.02,.20,back));
-  float streak=exp2(-2.6*crossDistance*crossDistance/(tailWidth*tailWidth));
-  float headGlow=exp2(-.84*crossDistance*crossDistance);
-  // Compress only the motion streak highlight, keeping ordinary stars more frequent than bright ones.
-  float intensity = min(1.45,.22+.30*log(1.0+2.8*meteorPhotometry.z));
-  vec3 showerTint=vec3(meteorData[index].w,meteorData[index+1].w,meteorShape.w);
-  return stellarTint(meteorPhotometry.y) * showerTint * intensity * (tail*.44*streak+head*.78*headGlow) * lengthEnvelope;
+  float phase=meteorShape.x;
+  if (phase<0.0) return vec3(0.0);
+  float facing=dot(ray,meteorOrigin);
+  if (facing<.69) return vec3(0.0);
+  float run=meteorShape.y;
+  float along=dot(ray,meteorTangent);
+  float u=atan(along,facing)/run;
+  float back=phase-u;
+  if (u<-.012 || u>1.012 || back<-.016 || back>.22) return vec3(0.0);
+  vec3 normal=cross(meteorOrigin,meteorTangent);
+  float bend=meteorShape.z*sin(3.14159265*clamp(u,0.0,1.0));
+  float crossDistance=dot(ray,normal)-bend;
+  float lengthEnvelope=smoothstep(-.008,.045,u)*(1.0-smoothstep(.91,1.005,u));
+  float core=meteorPixel*1.04*stellarCore(meteorPhotometry.x,meteorPhotometry.w);
+  // Approximate pixel coverage on the curved sky before evaluating the PSF.
+  vec3 crossGradient=normal-meteorTangent*(3.14159265*meteorShape.z/run)*cos(3.14159265*u);
+  vec2 crossFootprint=vec2(dot(rayDx,crossGradient),dot(rayDy,crossGradient));
+  vec3 alongGradient=(meteorTangent*facing-meteorOrigin*along)/max(facing*facing+along*along,.1);
+  vec2 alongFootprint=vec2(dot(rayDx,alongGradient),dot(rayDy,alongGradient));
+  vec2 width=sqrt(core*core+.29*vec2(dot(alongFootprint,alongFootprint),dot(crossFootprint,crossFootprint)));
+  vec2 distance=vec2(back*run,crossDistance)/width;
+  float head=exp2(-2.5*dot(distance,distance))*core*core/(width.x*width.y);
+  float trailAge=max(back,0.0);
+  float taper=mix(.85,.35,smoothstep(.015,.17,trailAge));
+  float wake=exp2(-20.0*trailAge)*smoothstep(-.014,.003,back)*(1.0-smoothstep(.13,.22,back));
+  float streak=exp2(-2.3*distance.y*distance.y/(taper*taper))*core/width.y;
+  float brightness=min(1.70,.28+.34*log(1.0+2.8*meteorPhotometry.z));
+  vec3 tint=vec3(meteorData[index].w,meteorData[index+1].w,meteorShape.w);
+  vec3 star=stellarTint(meteorPhotometry.y);
+  vec3 ember=mix(star,star*tint,.64);
+  vec3 white=mix(star,vec3(1.0,.96,.90),.61);
+  return brightness*lengthEnvelope*(.51*wake*streak*ember+1.42*head*white);
 }
-`,R={minMs:65,maxMs:650,distance:.09,speed:.95,efficiency:.72},z=(e,t)=>e[0]*t[0]+e[1]*t[1]+e[2]*t[2],Ce=(e,t,n)=>{let r=Math.hypot(e,t,n);return r?[e/r,t/r,n/r]:[0,0,0]};function B(e,t){if(e.length<4||t<=0)return null;let n=e[0],r=e[e.length-1],i=r.t-n.t;if(i<R.minMs||i>R.maxMs)return null;let a=r.x-n.x,o=r.y-n.y,s=Math.hypot(a,o);if(s<t*R.distance)return null;let c=0,l=0,u=0,d=0,f=0;for(let i=1;i<e.length;i++){let p=e[i],m=e[i-1];for(c+=Math.hypot(p.x-m.x,p.y-m.y);u<i-1&&p.t-e[u].t>130;)u++;let h=e[u],g=p.t-h.t;g>=45&&g<=130&&r.t-p.t<=130&&(l=Math.max(l,Math.hypot(p.x-h.x,p.y-h.y)*1e3/(g*t)));let _=((p.x-n.x)*a+(p.y-n.y)*o)/(s*s);_>.22&&_<.78&&(d+=(a*(p.y-n.y)-o*(p.x-n.x))/(s*s),f++)}return s/c<R.efficiency||l<R.speed?null:{first:n,last:r,speed:l,bow:Math.max(-.18,Math.min(.18,(f?d/f:0)*1.35))}}function we(e){return .24+.43*(1-Math.exp(-Math.max(0,e-R.speed)/1.5))}function Te(e,t,n,r){let i=z(e,t),a=Ce(t[0]-e[0]*i,t[1]-e[1]*i,t[2]-e[2]*i);if(Math.abs(i)>.99999)return null;let o=Math.max(.1,Math.min(.7,1.22*Math.acos(Math.max(-1,Math.min(1,i)))));return{origin:e,tangent:a,run:o,bow:Math.max(-.18,Math.min(.18,n))*o,duration:Math.max(.18,o/r)}}function V(e){let t=e>>>0;return()=>(t=Math.imul(t,1664525)+0x3c6ef35f>>>0,t/4294967296)}function Ee(e,t){let n=e()*Math.PI*2,r=.26+e()*.48,i=.25+e()*.5,a=.13+.1*e(),o=Math.cos(n)*a/Math.max(1,t),s=Math.sin(n)*a;return{x:r-o,y:i-s,endX:r+o,endY:i+s,bow:(e()-.5)*.23,speed:.29+.53*(e()+e())*.5}}function De(e){let t=e()*Math.PI*2,n=2*e()-1,r=Math.sqrt(1-n*n),i=Math.sin(t),a=Math.cos(t),o=[r*i,n,r*a],s=e()*Math.PI*2,c=Math.cos(s),l=Math.sin(s),u=[c*a-l*n*i,l*r,-c*i-l*n*a],d=.13+.17*e(),f=.35+1.7*e()**1.25,p=d*f;return{origin:o,tangent:u,run:p,duration:f,bow:(e()-.5)*.28*p}}var H=[{weight:150,speed:35,tint:[1.32,.91,.54]},{weight:100,speed:59,tint:[.52,.87,1.4]},{weight:18,speed:49,tint:[1.12,.62,1.38]},{weight:10,speed:71,tint:[.56,1.25,.82]}],U=H.reduce((e,t)=>e+t.weight,0);function Oe(e,t){let n=t()*U,r=0,i=H.find(e=>n<(r+=e.weight))??H[0],a=.25+.18*t(),o=Math.cos(a),s=Math.sin(a),c=Ce(e.origin[0]*o-e.tangent[0]*s,e.origin[1]*o-e.tangent[1]*s,e.origin[2]*o-e.tangent[2]*s),l=Ce(e.origin[0]*s+e.tangent[0]*o,e.origin[1]*s+e.tangent[1]*o,e.origin[2]*s+e.tangent[2]*o),u=[c[1]*l[2]-c[2]*l[1],c[2]*l[0]-c[0]*l[2],c[0]*l[1]-c[1]*l[0]],d=8+Math.floor(6*t()),f=5.5+3.1*t();return Array.from({length:d},()=>{let e=(t()-.5)*2.25,n=Math.cos(e),r=Math.sin(e),a=[l[0]*n+u[0]*r,l[1]*n+u[1]*r,l[2]*n+u[2]*r],o=.06+.47*t(),s=Math.sin(o),d=Math.cos(o),p=[c[0]*d+a[0]*s,c[1]*d+a[1]*s,c[2]*d+a[2]*s],m=[a[0]*d-c[0]*s,a[1]*d-c[1]*s,a[2]*d-c[2]*s],h=.135+.22*t(),g=(.27+.13*t())*(.73+.47*i.speed/59),_=t()<.13?0:.53+.43*t(),v=[1+(i.tint[0]-1)*_,1+(i.tint[1]-1)*_,1+(i.tint[2]-1)*_],y=.24+f*(t()+t())*.5;return{path:{origin:p,tangent:m,run:h,bow:(t()-.5)*.053*h,duration:h/g},at:y,tint:v}}).sort((e,t)=>e.at-t.at)}function ke(e,t,n){let r=0;for(let n=0;n<e.length;n+=2)e[n]<=t&&Number.isFinite(e[n])&&Number.isFinite(e[n+1])&&r++;let i=Math.min(r-1,Math.floor(Math.max(0,n)*r));for(let n=0;n<e.length;n+=2){let r=e[n],a=e[n+1];if(r<=t&&Number.isFinite(r)&&Number.isFinite(a)&&i--===0)return{magnitude:r,colorIndex:a,flux:.32*10**(-.4*(r-6.6))}}return{magnitude:6.6,colorIndex:.65,flux:.32}}function Ae(e,t,n){let r=null,i=[],a=()=>{r=null,i=[]},o=e=>{i.length>=192||i.length&&e.timeStamp-i[0].t>R.maxMs?a():i.at(-1)?.t!==e.timeStamp&&i.push({x:e.clientX,y:e.clientY,t:e.timeStamp})};e.addEventListener(`pointerdown`,e=>{e.isPrimary&&e.button===0&&t()&&(r=e.pointerId,i=[],o(e))}),e.addEventListener(`pointermove`,e=>{if(r===e.pointerId){if(!(e.buttons&1)||!t())a();else{for(let t of e.getCoalescedEvents?.()??[]){if(r===null)break;o(t)}r!==null&&o(e)}}}),e.addEventListener(`pointerup`,s=>{if(r!==s.pointerId||s.button!==0)return;o(s);let c=e.getBoundingClientRect(),l=t()?B(i,Math.min(c.width,c.height)):null;a(),l&&n(l,c)}),e.addEventListener(`pointercancel`,a),e.addEventListener(`pointerleave`,a),window.addEventListener(`blur`,a)}var je=`uniform vec2 resolution;
+`,R={minMs:65,maxMs:650,distance:.09,speed:.95,efficiency:.72},z=(e,t)=>e[0]*t[0]+e[1]*t[1]+e[2]*t[2],Ce=(e,t,n)=>{let r=Math.hypot(e,t,n);return r?[e/r,t/r,n/r]:[0,0,0]};function B(e,t){if(e.length<4||t<=0)return null;let n=e[0],r=e[e.length-1],i=r.t-n.t;if(i<R.minMs||i>R.maxMs)return null;let a=r.x-n.x,o=r.y-n.y,s=Math.hypot(a,o);if(s<t*R.distance)return null;let c=0,l=0,u=0,d=0,f=0;for(let i=1;i<e.length;i++){let p=e[i],m=e[i-1];for(c+=Math.hypot(p.x-m.x,p.y-m.y);u<i-1&&p.t-e[u].t>130;)u++;let h=e[u],g=p.t-h.t;g>=45&&g<=130&&r.t-p.t<=130&&(l=Math.max(l,Math.hypot(p.x-h.x,p.y-h.y)*1e3/(g*t)));let _=((p.x-n.x)*a+(p.y-n.y)*o)/(s*s);_>.22&&_<.78&&(d+=(a*(p.y-n.y)-o*(p.x-n.x))/(s*s),f++)}return s/c<R.efficiency||l<R.speed?null:{first:n,last:r,speed:l,bow:Math.max(-.18,Math.min(.18,(f?d/f:0)*1.35))}}function we(e){return .24+.43*(1-Math.exp(-Math.max(0,e-R.speed)/1.5))}function Te(e,t,n,r){let i=z(e,t),a=Ce(t[0]-e[0]*i,t[1]-e[1]*i,t[2]-e[2]*i);if(Math.abs(i)>.99999)return null;let o=Math.max(.1,Math.min(.7,1.22*Math.acos(Math.max(-1,Math.min(1,i)))));return{origin:e,tangent:a,run:o,bow:Math.max(-.18,Math.min(.18,n))*o,duration:Math.max(.18,o/r)}}function V(e){let t=e>>>0;return()=>(t=Math.imul(t,1664525)+0x3c6ef35f>>>0,t/4294967296)}function Ee(e,t){let n=e()*Math.PI*2,r=.26+e()*.48,i=.25+e()*.5,a=.13+.1*e(),o=Math.cos(n)*a/Math.max(1,t),s=Math.sin(n)*a;return{x:r-o,y:i-s,endX:r+o,endY:i+s,bow:(e()-.5)*.23,speed:.29+.53*(e()+e())*.5}}function De(e){let t=e()*Math.PI*2,n=2*e()-1,r=Math.sqrt(1-n*n),i=Math.sin(t),a=Math.cos(t),o=[r*i,n,r*a],s=e()*Math.PI*2,c=Math.cos(s),l=Math.sin(s),u=[c*a-l*n*i,l*r,-c*i-l*n*a],d=.13+.17*e(),f=.35+1.7*e()**1.25,p=d*f;return{origin:o,tangent:u,run:p,duration:f,bow:(e()-.5)*.28*p}}var H=[{weight:150,speed:35,tint:[1.32,.91,.54]},{weight:100,speed:59,tint:[.52,.87,1.4]},{weight:18,speed:49,tint:[1.12,.62,1.38]},{weight:10,speed:71,tint:[.56,1.25,.82]}],U=H.reduce((e,t)=>e+t.weight,0);function Oe(e,t,n=!1){let r=t()*U,i=0,a=H.find(e=>r<(i+=e.weight))??H[0],o=(n?.13:.25)+.18*t(),s=Math.cos(o),c=Math.sin(o),l=Ce(e.origin[0]*s-e.tangent[0]*c,e.origin[1]*s-e.tangent[1]*c,e.origin[2]*s-e.tangent[2]*c),u=Ce(e.origin[0]*c+e.tangent[0]*s,e.origin[1]*c+e.tangent[1]*s,e.origin[2]*c+e.tangent[2]*s),d=[l[1]*u[2]-l[2]*u[1],l[2]*u[0]-l[0]*u[2],l[0]*u[1]-l[1]*u[0]],f=8+Math.floor(6*t()),p=5.5+3.1*t();return Array.from({length:f},()=>{let e=(t()-.5)*(n?1.43:2.25),r=Math.cos(e),i=Math.sin(e),o=[u[0]*r+d[0]*i,u[1]*r+d[1]*i,u[2]*r+d[2]*i],s=.06+(n?.36:.47)*t(),c=Math.sin(s),f=Math.cos(s),m=[l[0]*f+o[0]*c,l[1]*f+o[1]*c,l[2]*f+o[2]*c],h=[o[0]*f-l[0]*c,o[1]*f-l[1]*c,o[2]*f-l[2]*c],g=.135+(n?.14:.22)*t(),_=(.27+.13*t())*(.73+.47*a.speed/59),v=t()<.13?0:.53+.43*t(),y=[1+(a.tint[0]-1)*v,1+(a.tint[1]-1)*v,1+(a.tint[2]-1)*v],b=.24+p*(t()+t())*.5;return{path:{origin:m,tangent:h,run:g,bow:(t()-.5)*.053*g,duration:g/_},at:b,tint:y}}).sort((e,t)=>e.at-t.at)}function ke(e,t,n){let r=0;for(let n=0;n<e.length;n+=2)e[n]<=t&&Number.isFinite(e[n])&&Number.isFinite(e[n+1])&&r++;let i=Math.min(r-1,Math.floor(Math.max(0,n)*r));for(let n=0;n<e.length;n+=2){let r=e[n],a=e[n+1];if(r<=t&&Number.isFinite(r)&&Number.isFinite(a)&&i--===0)return{magnitude:r,colorIndex:a,flux:.32*10**(-.4*(r-6.6))}}return{magnitude:6.6,colorIndex:.65,flux:.32}}function Ae(e,t,n){let r=null,i=[],a=()=>{r=null,i=[]},o=e=>{i.length>=192||i.length&&e.timeStamp-i[0].t>R.maxMs?a():i.at(-1)?.t!==e.timeStamp&&i.push({x:e.clientX,y:e.clientY,t:e.timeStamp})};e.addEventListener(`pointerdown`,e=>{e.isPrimary&&e.button===0&&t()&&(r=e.pointerId,i=[],o(e))}),e.addEventListener(`pointermove`,e=>{if(r===e.pointerId){if(!(e.buttons&1)||!t())a();else{for(let t of e.getCoalescedEvents?.()??[]){if(r===null)break;o(t)}r!==null&&o(e)}}}),e.addEventListener(`pointerup`,s=>{if(r!==s.pointerId||s.button!==0)return;o(s);let c=e.getBoundingClientRect(),l=t()?B(i,Math.min(c.width,c.height)):null;a(),l&&n(l,c)}),e.addEventListener(`pointercancel`,a),e.addEventListener(`pointerleave`,a),window.addEventListener(`blur`,a)}var je=`uniform vec2 resolution;
 uniform float tension, driftTime;
 uniform vec4 drift;
 uniform vec4 waves[4];
@@ -1203,4 +1233,4 @@ void main() {
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`,Vt=12,Ht=13;async function Ut(t){let i=t.getContext(`webgl2`,{alpha:!1,antialias:!1,depth:!1});if(!i)throw Error(`此预览需要 WebGL 2，请启用浏览器图形加速。`);let a=i;performance.mark(`aeon:startup`);async function o(e){let t=new Image;return t.src=e,await t.decode(),t}let c=Promise.all([fetch(dt).then(e=>{if(!e.ok)throw Error(`无法加载本地 Gaia 星表`);return e.arrayBuffer()}),o(ut)]).then(e=>(performance.mark(`aeon:catalog-and-panorama`),e)),l=Promise.all([Nt(a,Bt,e.replace(`/* SPACE_EFFECTS */`,je).replace(`/* DAWN_RIM */`,Ne).replace(`/* DAWN_FILAMENTS */`,Pe).replace(`/* LENSED_DAWN */`,Me).replace(`/* STELLAR_STYLE */`,M).replace(`/* METEOR */`,Se).replace(`/* SKY_EVENTS */`,xe).replace(`/* ENTRANCE */`,j)),Rt(a)]).then(e=>(performance.mark(`aeon:programs`),e)),[[u,d],[f,p]]=await Promise.all([c,l]),m=new wt(u,Ht),h=zt(a,m,p),g=[Ve(d)];a.useProgram(f);let _=a.createTexture();a.activeTexture(a.TEXTURE0),a.bindTexture(a.TEXTURE_2D,_),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.NEAREST),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MAG_FILTER,a.NEAREST),a.uniform1i(a.getUniformLocation(f,`angles`),0),a.uniform1i(a.getUniformLocation(f,`starField`),3);let v=a.getExtension(`EXT_texture_filter_anisotropic`),y=v?Math.min(8,a.getParameter(v.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):1,b=a.getParameter(a.MAX_TEXTURE_SIZE),x=a.getParameter(a.MAX_VIEWPORT_DIMS);a.pixelStorei(a.UNPACK_COLORSPACE_CONVERSION_WEBGL,a.NONE);function S(e,t,n){a.activeTexture(a.TEXTURE0+e),a.bindTexture(a.TEXTURE_2D,t),a.texImage2D(a.TEXTURE_2D,0,a.SRGB8_ALPHA8,a.RGBA,a.UNSIGNED_BYTE,n),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.LINEAR_MIPMAP_LINEAR),a.generateMipmap(a.TEXTURE_2D),v&&a.texParameterf(a.TEXTURE_2D,v.TEXTURE_MAX_ANISOTROPY_EXT,y)}let C=new Map;for(let[e,t]of[[1,`sky`],[2,`galaxyMap`],[4,`observedMap`]]){let n=a.createTexture();C.set(e,n),a.activeTexture(a.TEXTURE0+e),a.bindTexture(a.TEXTURE_2D,n),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_WRAP_S,a.CLAMP_TO_EDGE),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_WRAP_T,a.CLAMP_TO_EDGE),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MAG_FILTER,a.LINEAR),e===4?S(e,n,d):(a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.LINEAR),a.texImage2D(a.TEXTURE_2D,0,a.SRGB8_ALPHA8,1,1,0,a.RGBA,a.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]))),a.uniform1i(a.getUniformLocation(f,t),e)}performance.mark(`aeon:scene-textures`);let w=`idle`;function ee(){w=`loading`,Promise.all([o(ct),o(lt)]).then(([e,t])=>{a.isContextLost()||(g[1]=Ve(t),S(1,C.get(1),e),S(2,C.get(2),t),w=`ready`)}).catch(e=>{w=`failed`,console.warn(`旧版星空加载失败`,e)})}let T=Ft(a,f,[...Pt,`cssHeight`,`textureAnisotropy`,`rim`,`grade`,`galaxyStyle`,`starStyle`,`layers`,`diagnostic`,`useCatalog`,`entranceLight`,`eventStarOnly`,`novaProfile`,`entranceCamera`,`entranceView`,`entranceLens`,`entranceOrbit`,`entranceBeacon`,`entranceTransport`,`entrancePrism`,`entranceOptics`,`entranceDepths[0]`,`entranceSubjectDepth`,`gravityTarget`,`dustPull`,`dawnShape`,`dawnLight`,`dawnEdge`,`dawnBlue`,`filamentShape`,`filamentLight`,`filamentTime`,`tracks[0]`,`lensedDawnShape`,`lensedDawnStyle`,`lensedDawnEdge`,`lensedDawnDetail`,`dawnView`,`meteorData[0]`,`meteorCount`,`meteorPixel`,`skyEvents[0]`,`eventPixel`,`skyStyle[0]`,`skyMemory[0]`,`skyMemoryCount`]),E=new Float32Array(224);a.uniform1f(T.textureAnisotropy,y),a.uniform1fv(T[`entranceDepths[0]`],new Float32Array(n)),a.uniform1f(T.entranceSubjectDepth,s);let[D,ne]=crypto.getRandomValues(new Uint32Array(2)),oe=V(D),P=V(ne),se=F(N.meteor,V(D^332366683)),ce={dust:F(N.dust,V(D^0x4c312bea)),birth:F(N.birth,V(D^0xbb54eca9)),supernova:F(N.supernova,V(D^0x45f50df7))},le=new Float32Array(192),ue=new Float32Array(ae.length*4),I=new Float32Array(ae.length*4),_e=new Float32Array(96),L=ve(null);try{L=ve(localStorage.getItem(ge))}catch{}let R=L.archive,z=new Map,Ce=m.photometry.subarray(0,2*m.count),B=[],H=V(Date.now()^0x51ec6f21),U=null,W=new Map(L.active.map(e=>[e.kind,e])),G=L.time,Fe=L.time,Ie=0,K=null,Le=null;function q(){Fe=G;try{return localStorage.setItem(ge,ye(G,W.values(),R)),!0}catch{return!1}}window.addEventListener(`pagehide`,()=>{(R.length||W.size)&&q()});let J=A(!matchMedia(`(prefers-reduced-motion: reduce)`).matches&&new URLSearchParams(location.search).get(`intro`)!==`off`,()=>{K=null,U=null});t.addEventListener(`pointerdown`,J.skip);let Y=st(t,{release(e,t){let n=Ct(e,t,innerWidth/innerHeight,X);n&&m.releaseShock(n,X,Y.eventsOnly?m.count:0,!0)},clear(){m.clearShocks()}},qe,Je,J),X=Y.s;function Z(){return X.dawnRender===2&&X.lens&&Y.dawnVisible&&Y.dawnView}function Q(){return X.layerMeteor&&!X.diagnostic&&!Z()}function Be(e,t=!1,n=[1,1,1],r=t?Ie:G){if(B.length===12){if(!t)return!1;B.shift()}let{magnitude:i,colorIndex:a,flux:o}=ke(Ce,X.starLimit,P()),s=new Float32Array([...e.origin,n[0],...e.tangent,n[1],0,e.run,e.bow,n[2],i,a,o,0]);return B.push({start:r,duration:e.duration,demo:t,packet:s}),!0}function He(e,t){U={hits:Oe(e,H),next:0,start:t?Ie:G,demo:t}}function Ue(){if(!U)return;let e=(U.demo?Ie:G)-U.start;for(;U.next<U.hits.length&&U.hits[U.next].at<=e;){let t=U.hits[U.next++];Q()&&(U.demo||!Y.eventsOnly)&&e-t.at<t.path.duration&&Be(t.path,U.demo,t.tint,U.start+t.at)}U.next===U.hits.length&&e>U.hits[U.hits.length-1].at+1.6&&(U=null)}function We(e,t,n,r,i,a,o,s=!1){if(X.frozen&&!s||!Q())return;let c={...X,lens:0},l=Te(Ct(e,t,i,c),Ct(n,r,i,c),a,o);return l&&Be(l,s)?l:void 0}function qe(e,n){J.skip();let r=t.clientWidth/Math.max(1,t.clientHeight);if(U?.demo&&(U=null),e===`meteor`||e===`meteor-shower`){K=null;let t=Ee(P,r),n=We(t.x,t.y,t.endX,t.endY,r,t.bow,t.speed,!0);e===`meteor-shower`&&n&&He(n,!0);return}let i=e===`supernova`?n===void 0?.14+.055*P():.17:.16+.14*P(),a=e===`supernova`?n===void 0?.27+.09*P():.3:e===`dust`?.31+.23*P():.41+.1*P();K=fe(e,Ct(i,a,r,e===`dust`?{...X,lens:0}:X)??Ct(i,a,r,{...X,lens:0}),Ie,!0,n===void 0?Math.floor(P()*4294967296):844951893,n??(e===`supernova`?3:1)),(e===`birth`||e===`supernova`)&&(Le=n===0?null:K)}function Je(){let e=Le;return e?(R.some(t=>vt(t,e))||be(R,fe(e.kind,e.origin,G,!1,e.seed,e.novaProfile)),q()?`已记住这颗天体的位置`:`已保留在当前会话，浏览器存档不可用`):`先播放恒星初生、超新星抛射或气体撞击`}function Xe(e){let t=e.seed/4294967296,n=V(e.seed);return[t,.78+.46*n(),e.kind===`dust`?(n()-.5)*.92:n()*Math.PI*2,.84+.32*n()]}function Ze(e){if(W.has(e))return;let n=t.clientWidth/Math.max(1,t.clientHeight),r=e===`dust`?Ct(.15+P()*.7,.25+P()*.5,n,{...X,lens:0}):de(P),i=Math.floor(P()*4294967296),a=e===`supernova`?i%5==0?2:3:1,o=fe(e,r,G,!1,i,a);W.set(e,o);let s=me(o,oe(),oe());s&&W.set(`echo`,s),e!==`dust`&&q()}Ae(t,()=>!(!X.meteorDrag||X.mode===1||X.frozen||Y.silent||Y.eventsOnly||!Q()),({first:e,last:t,bow:n,speed:r},i)=>{let a=We((e.x-i.left)/i.width,(e.y-i.top)/i.height,(t.x-i.left)/i.width,(t.y-i.top)/i.height,i.width/i.height,-n,we(r));a&&!U&&H()<.02&&He(a,!1)});let $e=0,tt=0,nt=0,rt=null;t.addEventListener(`pointermove`,e=>{rt=[e.clientX/t.clientWidth,e.clientY/t.clientHeight]}),t.addEventListener(`pointerleave`,()=>{rt=null}),window.addEventListener(`blur`,()=>{rt=null});let it=-1/0,ot=0,pt=0,ht=0,_t=``,$=0,vt=(e,t)=>e.kind===t.kind&&e.seed===t.seed&&e.novaProfile===t.novaProfile&&e.origin.every((e,n)=>e===t.origin[n]),yt=e=>[e.seed,...e.origin].join(`/`),bt=e=>K?.kind===e?K:Y.eventsOnly||!X.skyEventsAuto?void 0:W.get(e),xt=e=>pe(e,e.sample?Ie:G);function St(e,t){let n=new Map(t.filter(e=>e.kind===`birth`).map(e=>[yt(e),{event:e,phase:1}]));e&&n.set(yt(e),{event:e,phase:xt(e)});for(let[e,t]of z)n.has(e)||(m.clearTransient(t),z.delete(e),$++);let r=new Set(z.values());for(let[e,{event:t,phase:i}]of n){let n=t.seed/4294967296,a=3.7+1.28*n,o=z.get(e);if(o===void 0){for(o=0;r.has(o);)o++;r.add(o),z.set(e,o),m.setTransient(o,t.origin,a,.47+1.15*n)}let s=m.count+o,c=Math.fround(he(i,.32*10**(-.4*(a-6.6))));m.flux[s]!==c&&(m.flux[s]=c,$++)}}function Tt(e){if(!R.length||Y.eventsOnly||X.diagnostic||Z())return[];let t=Ct(.5,.5,e,{...X,lens:0}),n=e=>e.origin[0]*t[0]+e.origin[1]*t[1]+e.origin[2]*t[2];return(R.length>Vt?R.slice().sort((e,t)=>n(t)-n(e)):R).filter(e=>!K||!vt(e,K)).slice(0,Vt)}function Et(e){let i=1e3/Number(Ye.fps[1][X.fps]);if(e+.1<ht)return;let o=pt?(e-pt)/1e3:0;pt=e,ht=ht>0&&e-ht<i?ht+i:e+i;let s=!document.hidden&&o<2?o:0,c=J.active,l=J.advance(s),u=c?l:o;X.source===1&&w===`idle`&&ee(),X.source===0&&w===`failed`&&(w=`idle`);let d=Math.tan(X.fov*Math.PI/360),p=J.active?O(J.time,d):null,v=Y.advance(Math.min(u,.1),u,J.active),y=p&&X.auto&&!X.frozen?te(J.time,at(X,X.rate,1),X.direction?-1:1):{offset:0,travel:0},S=X.source===1&&w!==`ready`?0:X.source,C=y.offset!==0||S!==X.source?{...X,longitude:(X.longitude+y.offset+360)%360,source:S}:X,D=X.frozen?0:l;Ie+=s,G+=D;for(let e=B.length-1;e>=0;e--){let t=B[e];(t.demo?Ie:G)-t.start>=1.22*t.duration&&B.splice(e,1)}K&&Ie>=K.start+K.duration&&(K=null);for(let[e,t]of W)G>=t.start+t.duration&&(be(R,t),W.delete(e),e!==`dust`&&q());G-Fe>=15&&(R.length||W.size)&&q(),p||Ue(),X.meteorAuto&&Q()&&!Y.eventsOnly&&se(D,()=>Be(De(P))),X.skyEventsAuto&&!Y.eventsOnly&&!X.diagnostic&&!Z()&&(ce.dust(D,()=>Ze(`dust`)),ce.birth(D,()=>Ze(`birth`)),ce.supernova(D,()=>Ze(`supernova`)));let ne=t.clientWidth/Math.max(1,t.clientHeight),A=p?[]:Tt(ne),j=p?void 0:bt(`birth`);(j||A.length||z.size)&&St(j,A);let M=!p&&C.source===0&&X.mode===3&&rt?Ct(rt[0],rt[1],innerWidth/innerHeight,X):null;if(m.advance(Y.time-ot,M,X,Y.eventsOnly?m.count:0,!0)&&$++,ot=Y.time,e-it>200){let t=C.source===0?m.count.toLocaleString()+` 个 Gaia DR3 源 · `+m.affected+` 个活动源`:`旧版合成贴图仅用于对照`;Y.starInfo.textContent=X.source===C.source?m.describe(m.nearest)||t:w===`failed`?`旧版星空加载失败 · 正在显示观测星图`:`正在准备旧版星空…`,it=e}let oe=Math.min(X.scale*devicePixelRatio,b/innerWidth,b/innerHeight,x[0]/innerWidth,x[1]/innerHeight),N=Math.max(1,Math.round(innerWidth*oe)),F=Math.max(1,Math.round(innerHeight*oe));if((t.width!==N||t.height!==F)&&(t.width=N,t.height=F),$e!==X.distance){let e=gt(X.distance);tt=ft(X.distance),nt=Math.log((Math.PI/2-tt)/mt),a.activeTexture(a.TEXTURE0),a.bindTexture(a.TEXTURE_2D,_),a.texImage2D(a.TEXTURE_2D,0,a.R32F,e.length,1,0,a.RED,a.FLOAT,e),h.setOpticalTable(e,X.distance),$e=X.distance}let de=p?k(p.magnitude,X.starLimit):X.starLimit+1,fe=C.longitude*Math.PI/180,pe=C.latitude*Math.PI/180,me=Y.time*X.driftSpeed*.16,he=X.drift*X.driftStrength*14e-5;function ge(e){a.uniform2f(e.resolution,N,F),a.uniform3f(e.lookup,tt,mt,nt),a.uniform4f(e.orbit,Math.sin(fe),Math.cos(fe),Math.sin(pe),Math.cos(pe)),a.uniform1f(e.focal,d),a.uniform1i(e.lensOn,C.lens),a.uniform1f(e.tension,X.tension/100),a.uniform1f(e.driftTime,me),a.uniform4f(e.drift,he,X.width*.02,X.turbulence/100,X.coherence/100),a.uniform4fv(e[`waves[0]`],Y.packed),a.uniform1i(e.waveCount,v),a.uniform1i(e.waveMode,X.motion),a.uniform4f(e.waveShape,X.radius*.02,X.amplitude*4e-4,X.speed,2*X.wavelength/innerHeight),a.uniform3f(e.waveTrain,X.count,X.damping*.02,X.asymmetry/100)}let ve=Y.eventsOnly&&!p?Qe.meteor:et(X),ye=!p&&X.dawnRender===2&&X.lens&&Y.dawnVisible?Y.dawnView:0,L=Y.dawnVisible&&C.lens&&(p?p.dawn>0:X.diagnostic===0)&&X.dawnIntensity>0&&((ve&Qe.dawn)!==0||ye!==0),xe=L&&X.dawnRender===2&&(ve&(Qe.stars|Qe.dust))===0,Se=Y.eventsOnly&&K?.kind===`birth`&&C.source===0;if(C.source===0&&((ve&Qe.stars)!==0||xe||Se)&&(p?p.stars>0||L:X.diagnostic===0)&&X.stars>0){let e=[N,F,X.scale,fe,pe,C.fov,X.distance,C.lens,$,Se,de,X.starCore,X.starLimit,X.haloRadius,X.haloStrength,X.starSize,X.bloom,X.bloomThreshold,X.tension,he,X.width,X.turbulence,X.coherence,he?me:0,v,...v?[...Y.packed,X.motion,X.radius,X.amplitude,X.speed,X.wavelength,X.count,X.damping,X.asymmetry,innerHeight]:[]].join(`/`);e!==_t&&(h.draw(N,F,C,ge,Se,void 0,de),_t=e)}if(X.debug&&Y.setRenderInfo((h.bytes/1048576).toFixed(1)+` MiB 恒星缓冲 · `+h.format),a.viewport(0,0,N,F),a.useProgram(f),ge(T),a.uniform1i(T.useCatalog,Number(C.source===0)),a.uniform3f(T.entranceLight,p?.dust??1,p?.stars??1,p?.dawn??1),p){let e=re(p,d),t=re(O(Math.max(0,J.time-r),d),d),i=e.depth<n[n.length-1]?p.field:0;a.uniform3f(T.entranceCamera,e.depth,t.depth,i),a.uniform4f(T.entranceView,e.sinPitch,e.cosPitch,t.sinPitch,t.cosPitch),a.uniform2f(T.entranceLens,e.aperture,t.aperture);let o=y.travel*Math.PI/180;a.uniform2f(T.entranceOrbit,Math.sin(o),Math.cos(o)),a.uniform4f(T.entranceBeacon,p.beacon,p.flare,p.collapse,p.nebula),a.uniform3f(T.entranceTransport,p.infall,p.push,p.envelope),a.uniform4f(T.entrancePrism,ie(e,d),p.reflections,p.coolGlare,p.sinceEntry),a.uniform4f(T.entranceOptics,p.shadow,p.bending,p.streak,p.whiteHalo)}else a.uniform3f(T.entranceCamera,0,0,0),a.uniform4f(T.entranceView,0,1,0,1),a.uniform2f(T.entranceLens,0,0),a.uniform2f(T.entranceOrbit,0,1),a.uniform4f(T.entranceBeacon,0,0,0,0),a.uniform3f(T.entranceTransport,0,0,0),a.uniform4f(T.entrancePrism,1,0,0,0),a.uniform4f(T.entranceOptics,1,1,0,0);if(a.uniform1i(T.eventStarOnly,Number(Se)),a.uniform4f(T.gravityTarget,M?.[0]??0,M?.[1]??0,M?.[2]??0,M?X.influence*Math.PI/180:0),a.uniform1f(T.dustPull,X.dustResponse*X.attraction*3e-5),a.uniform1f(T.cssHeight,innerHeight),a.uniform2f(T.rim,X.rim/100,X.thickness),a.uniform4f(T.grade,2**X.exposure,X.contrast,X.warmth*.0018,X.galaxy),a.uniform3f(T.galaxyStyle,2**X.galaxyExposure,X.galaxyContrast,X.galaxyBand/100),a.uniform3f(T.starStyle,X.stars,X.starSize/100,X.bloom/100),a.uniform1i(T.layers,ve),a.uniform1i(T.diagnostic,p?0:X.diagnostic),a.uniform3f(T.filamentLight,0,0,0),a.uniform4f(T.dawnLight,0,0,0,0),a.uniform1i(T.dawnView,X.diagnostic||p?0:ye),a.uniform4f(T.lensedDawnStyle,0,0,0,0),L){let e=Y.dawn.sample(C),t=g[e.source]??g[0];if(X.dawnRender===2){let n=Ke(X,t,e.longitude,e.seconds);a.uniform4f(T.lensedDawnShape,...n.axis,n.arc,n.tangent),a.uniform4f(T.lensedDawnStyle,n.gain,n.coreGain,n.scatterGain,n.asymmetry),a.uniform4f(T.lensedDawnEdge,n.coreWidth,n.radial,n.softness,n.tint),a.uniform3f(T.lensedDawnDetail,n.background,n.detail,n.phase)}else if(X.dawnRender===1){let n=Ge(X,t,e.longitude,e.seconds),r=Re(e.longitude,X.dawnMode===0?0:X.dawnObserver/100),i=n.arc/.58*(.66+.5*n.horizontal),o=Math.max(.012,r.left*i*(1-.5*n.aspect)),s=Math.max(.012,r.right*i*(1+.5*n.aspect));a.uniform4f(T.filamentShape,...n.axis,o,s);let c=1.7+e.seconds;a.uniform3f(T.filamentLight,n.energy*r.fire,r.opening,n.warmth),a.uniform1f(T.filamentTime,c),ze(E,X.dawnFilamentDensity,r.opening,c),a.uniform4fv(T[`tracks[0]`],E)}else{let n=Ge(X,t,e.longitude,e.seconds);a.uniform4f(T.dawnShape,...n.axis,n.arc,n.horizontal),a.uniform4f(T.dawnLight,n.energy,n.halo,n.softness,n.aspect),a.uniform4f(T.dawnEdge,n.core,n.radial,n.tint[0],n.tint[1]),a.uniform1f(T.dawnBlue,n.tint[2])}}let Ce=0;if(!p&&Q()&&(!Y.eventsOnly||!K))for(let e of B)(!Y.eventsOnly||e.demo)&&(e.packet[8]=((e.demo?Ie:G)-e.start)/e.duration,e.packet[15]=X.starCore,le.set(e.packet,Ce++*16));a.uniform1i(T.meteorCount,Ce);let we=2*Math.tan(X.fov*Math.PI/360)/innerHeight;Ce&&(a.uniform4fv(T[`meteorData[0]`],le,0,Ce*16),a.uniform1f(T.meteorPixel,we)),ae.forEach((e,t)=>{let n=p?void 0:bt(e);if(n){if(ue.set([...n.origin,xt(n)],t*4),e===`birth`&&C.source===0){let e=3*(m.count+z.get(yt(n)));ue.set(m.direction.subarray(e,e+3),t*4)}I.set(Xe(n),t*4)}else ue[t*4+3]=-1}),a.uniform4fv(T[`skyEvents[0]`],ue),a.uniform4fv(T[`skyStyle[0]`],I);let Te=p?void 0:bt(`supernova`);a.uniform1i(T.novaProfile,Te?.novaProfile??1);let V=0;for(let e of A)(e.kind!==`birth`||C.source!==0)&&_e.set([...e.origin,e.kind===`birth`?1:2+e.novaProfile,...Xe(e)],V++*8);a.uniform1i(T.skyMemoryCount,V),V&&a.uniform4fv(T[`skyMemory[0]`],_e,0,V*8),a.uniform1f(T.eventPixel,we),a.drawArrays(a.TRIANGLES,0,3)}function Dt(e){a.isContextLost()||(Et(e),requestAnimationFrame(Dt))}await new Promise((e,t)=>requestAnimationFrame(n=>{try{if(a.isContextLost())throw Error(`图形设备在第一帧前断开`);Dt(n),performance.mark(`aeon:first-draw`),performance.measure(`AEON first draw`,`aeon:startup`,`aeon:first-draw`),e()}catch(e){t(e)}}))}var Wt=document.querySelector(`#universe`),Gt=document.querySelector(`#startup-status`);async function Kt(){try{await Ut(Wt),Gt.hidden=!0}catch(e){console.error(e),Gt.textContent=e instanceof Error?e.message:`星空加载失败，请刷新重试。`,Gt.hidden=!1}}Wt.addEventListener(`webglcontextlost`,e=>{e.preventDefault(),Gt.hidden=!1,Gt.textContent=`正在等待图形设备恢复…`}),Wt.addEventListener(`webglcontextrestored`,()=>location.reload()),Kt();
+}`,Vt=12,Ht=13;async function Ut(t){let i=t.getContext(`webgl2`,{alpha:!1,antialias:!1,depth:!1});if(!i)throw Error(`此预览需要 WebGL 2，请启用浏览器图形加速。`);let a=i;performance.mark(`aeon:startup`);async function o(e){let t=new Image;return t.src=e,await t.decode(),t}let c=Promise.all([fetch(dt).then(e=>{if(!e.ok)throw Error(`无法加载本地 Gaia 星表`);return e.arrayBuffer()}),o(ut)]).then(e=>(performance.mark(`aeon:catalog-and-panorama`),e)),l=Promise.all([Nt(a,Bt,e.replace(`/* SPACE_EFFECTS */`,je).replace(`/* DAWN_RIM */`,Ne).replace(`/* DAWN_FILAMENTS */`,Pe).replace(`/* LENSED_DAWN */`,Me).replace(`/* STELLAR_STYLE */`,M).replace(`/* METEOR */`,Se).replace(`/* SKY_EVENTS */`,xe).replace(`/* ENTRANCE */`,j)),Rt(a)]).then(e=>(performance.mark(`aeon:programs`),e)),[[u,d],[f,p]]=await Promise.all([c,l]),m=new wt(u,Ht),h=zt(a,m,p),g=[Ve(d)];a.useProgram(f);let _=a.createTexture();a.activeTexture(a.TEXTURE0),a.bindTexture(a.TEXTURE_2D,_),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.NEAREST),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MAG_FILTER,a.NEAREST),a.uniform1i(a.getUniformLocation(f,`angles`),0),a.uniform1i(a.getUniformLocation(f,`starField`),3);let v=a.getExtension(`EXT_texture_filter_anisotropic`),y=v?Math.min(8,a.getParameter(v.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):1,b=a.getParameter(a.MAX_TEXTURE_SIZE),x=a.getParameter(a.MAX_VIEWPORT_DIMS);a.pixelStorei(a.UNPACK_COLORSPACE_CONVERSION_WEBGL,a.NONE);function S(e,t,n){a.activeTexture(a.TEXTURE0+e),a.bindTexture(a.TEXTURE_2D,t),a.texImage2D(a.TEXTURE_2D,0,a.SRGB8_ALPHA8,a.RGBA,a.UNSIGNED_BYTE,n),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.LINEAR_MIPMAP_LINEAR),a.generateMipmap(a.TEXTURE_2D),v&&a.texParameterf(a.TEXTURE_2D,v.TEXTURE_MAX_ANISOTROPY_EXT,y)}let C=new Map;for(let[e,t]of[[1,`sky`],[2,`galaxyMap`],[4,`observedMap`]]){let n=a.createTexture();C.set(e,n),a.activeTexture(a.TEXTURE0+e),a.bindTexture(a.TEXTURE_2D,n),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_WRAP_S,a.CLAMP_TO_EDGE),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_WRAP_T,a.CLAMP_TO_EDGE),a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MAG_FILTER,a.LINEAR),e===4?S(e,n,d):(a.texParameteri(a.TEXTURE_2D,a.TEXTURE_MIN_FILTER,a.LINEAR),a.texImage2D(a.TEXTURE_2D,0,a.SRGB8_ALPHA8,1,1,0,a.RGBA,a.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]))),a.uniform1i(a.getUniformLocation(f,t),e)}performance.mark(`aeon:scene-textures`);let w=`idle`;function ee(){w=`loading`,Promise.all([o(ct),o(lt)]).then(([e,t])=>{a.isContextLost()||(g[1]=Ve(t),S(1,C.get(1),e),S(2,C.get(2),t),w=`ready`)}).catch(e=>{w=`failed`,console.warn(`旧版星空加载失败`,e)})}let T=Ft(a,f,[...Pt,`cssHeight`,`textureAnisotropy`,`rim`,`grade`,`galaxyStyle`,`starStyle`,`layers`,`diagnostic`,`useCatalog`,`entranceLight`,`eventStarOnly`,`novaProfile`,`entranceCamera`,`entranceView`,`entranceLens`,`entranceOrbit`,`entranceBeacon`,`entranceTransport`,`entrancePrism`,`entranceOptics`,`entranceDepths[0]`,`entranceSubjectDepth`,`gravityTarget`,`dustPull`,`dawnShape`,`dawnLight`,`dawnEdge`,`dawnBlue`,`filamentShape`,`filamentLight`,`filamentTime`,`tracks[0]`,`lensedDawnShape`,`lensedDawnStyle`,`lensedDawnEdge`,`lensedDawnDetail`,`dawnView`,`meteorData[0]`,`meteorCount`,`meteorPixel`,`skyEvents[0]`,`eventPixel`,`skyStyle[0]`,`skyMemory[0]`,`skyMemoryCount`]),E=new Float32Array(224);a.uniform1f(T.textureAnisotropy,y),a.uniform1fv(T[`entranceDepths[0]`],new Float32Array(n)),a.uniform1f(T.entranceSubjectDepth,s);let[D,ne]=crypto.getRandomValues(new Uint32Array(2)),oe=V(D),P=V(ne),se=F(N.meteor,V(D^332366683)),ce={dust:F(N.dust,V(D^0x4c312bea)),birth:F(N.birth,V(D^0xbb54eca9)),supernova:F(N.supernova,V(D^0x45f50df7))},le=new Float32Array(192),ue=new Float32Array(ae.length*4),I=new Float32Array(ae.length*4),_e=new Float32Array(96),L=ve(null);try{L=ve(localStorage.getItem(ge))}catch{}let R=L.archive,z=new Map,Ce=m.photometry.subarray(0,2*m.count),B=[],H=V(Date.now()^0x51ec6f21),U=null,W=new Map(L.active.map(e=>[e.kind,e])),G=L.time,Fe=L.time,Ie=0,K=null,Le=null;function q(){Fe=G;try{return localStorage.setItem(ge,ye(G,W.values(),R)),!0}catch{return!1}}window.addEventListener(`pagehide`,()=>{(R.length||W.size)&&q()});let J=A(!matchMedia(`(prefers-reduced-motion: reduce)`).matches&&new URLSearchParams(location.search).get(`intro`)!==`off`,()=>{K=null,U=null});t.addEventListener(`pointerdown`,J.skip);let Y=st(t,{release(e,t){let n=Ct(e,t,innerWidth/innerHeight,X);n&&m.releaseShock(n,X,Y.eventsOnly?m.count:0,!0)},clear(){m.clearShocks()}},qe,Je,J),X=Y.s;function Z(){return X.dawnRender===2&&X.lens&&Y.dawnVisible&&Y.dawnView}function Q(){return X.layerMeteor&&!X.diagnostic&&!Z()}function Be(e,t=!1,n=[1,1,1],r=t?Ie:G){if(B.length===12){if(!t)return!1;B.shift()}let{magnitude:i,colorIndex:a,flux:o}=ke(Ce,X.starLimit,P()),s=new Float32Array([...e.origin,n[0],...e.tangent,n[1],0,e.run,e.bow,n[2],i,a,o,0]);return B.push({start:r,duration:e.duration,demo:t,packet:s}),!0}function He(e,t){U={hits:Oe(e,H,t),next:0,start:t?Ie:G,demo:t}}function Ue(){if(!U)return;let e=(U.demo?Ie:G)-U.start;for(;U.next<U.hits.length&&U.hits[U.next].at<=e;){let t=U.hits[U.next++];Q()&&(U.demo||!Y.eventsOnly)&&e-t.at<t.path.duration&&Be(t.path,U.demo,t.tint,U.start+t.at)}U.next===U.hits.length&&e>U.hits[U.hits.length-1].at+1.6&&(U=null)}function We(e,t,n,r,i,a,o,s=!1){if(X.frozen&&!s||!Q())return;let c={...X,lens:0},l=Te(Ct(e,t,i,c),Ct(n,r,i,c),a,o);return l&&Be(l,s)?l:void 0}function qe(e,n){J.skip();let r=t.clientWidth/Math.max(1,t.clientHeight);U?.demo&&(U=null);for(let e=B.length-1;e>=0;e--)B[e].demo&&B.splice(e,1);if(e===`meteor`||e===`meteor-shower`){K=null;let t=Ee(P,r),n=e===`meteor-shower`?We(.24,.19,.48,.3,r,t.bow,t.speed,!0):We(t.x,t.y,t.endX,t.endY,r,t.bow,t.speed,!0);e===`meteor-shower`&&n&&He(n,!0);return}let i=e===`supernova`?n===void 0?.14+.055*P():.17:.16+(e===`echo`?.072:.14)*P(),a=e===`supernova`?n===void 0?.27+.09*P():.3:e===`dust`?.31+.23*P():.33+.064*P();K=fe(e,Ct(i,a,r,e===`dust`?{...X,lens:0}:X)??Ct(i,a,r,{...X,lens:0}),Ie,!0,n===void 0?Math.floor(P()*4294967296):844951893,n??(e===`supernova`?3:1)),(e===`birth`||e===`supernova`)&&(Le=n===0?null:K)}function Je(){let e=Le;return e?(R.some(t=>vt(t,e))||be(R,fe(e.kind,e.origin,G,!1,e.seed,e.novaProfile)),q()?`已记住这颗天体的位置`:`已保留在当前会话，浏览器存档不可用`):`先播放恒星初生、超新星抛射或气体撞击`}function Xe(e){let t=e.seed/4294967296,n=V(e.seed);return[t,.78+.46*n(),e.kind===`dust`?(n()-.5)*.92:n()*Math.PI*2,.84+.32*n()]}function Ze(e){if(W.has(e))return;let n=t.clientWidth/Math.max(1,t.clientHeight),r=e===`dust`?Ct(.15+P()*.7,.25+P()*.5,n,{...X,lens:0}):de(P),i=Math.floor(P()*4294967296),a=e===`supernova`?i%5==0?2:3:1,o=fe(e,r,G,!1,i,a);W.set(e,o);let s=me(o,oe(),oe());s&&W.set(`echo`,s),e!==`dust`&&q()}Ae(t,()=>!(!X.meteorDrag||X.mode===1||X.frozen||Y.silent||Y.eventsOnly||!Q()),({first:e,last:t,bow:n,speed:r},i)=>{let a=We((e.x-i.left)/i.width,(e.y-i.top)/i.height,(t.x-i.left)/i.width,(t.y-i.top)/i.height,i.width/i.height,-n,we(r));a&&!U&&H()<.02&&He(a,!1)});let $e=0,tt=0,nt=0,rt=null;t.addEventListener(`pointermove`,e=>{rt=[e.clientX/t.clientWidth,e.clientY/t.clientHeight]}),t.addEventListener(`pointerleave`,()=>{rt=null}),window.addEventListener(`blur`,()=>{rt=null});let it=-1/0,ot=0,pt=0,ht=0,_t=``,$=0,vt=(e,t)=>e.kind===t.kind&&e.seed===t.seed&&e.novaProfile===t.novaProfile&&e.origin.every((e,n)=>e===t.origin[n]),yt=e=>[e.seed,...e.origin].join(`/`),bt=e=>K?.kind===e?K:Y.eventsOnly||!X.skyEventsAuto?void 0:W.get(e),xt=e=>pe(e,e.sample?Ie:G);function St(e,t){let n=new Map(t.filter(e=>e.kind===`birth`).map(e=>[yt(e),{event:e,phase:1}]));e&&n.set(yt(e),{event:e,phase:xt(e)});for(let[e,t]of z)n.has(e)||(m.clearTransient(t),z.delete(e),$++);let r=new Set(z.values());for(let[e,{event:t,phase:i}]of n){let n=t.seed/4294967296,a=3.7+1.28*n,o=z.get(e);if(o===void 0){for(o=0;r.has(o);)o++;r.add(o),z.set(e,o),m.setTransient(o,t.origin,a,.47+1.15*n)}let s=m.count+o,c=Math.fround(he(i,.32*10**(-.4*(a-6.6))));m.flux[s]!==c&&(m.flux[s]=c,$++)}}function Tt(e){if(!R.length||Y.eventsOnly||X.diagnostic||Z())return[];let t=Ct(.5,.5,e,{...X,lens:0}),n=e=>e.origin[0]*t[0]+e.origin[1]*t[1]+e.origin[2]*t[2];return(R.length>Vt?R.slice().sort((e,t)=>n(t)-n(e)):R).filter(e=>!K||!vt(e,K)).slice(0,Vt)}function Et(e){let i=1e3/Number(Ye.fps[1][X.fps]);if(e+.1<ht)return;let o=pt?(e-pt)/1e3:0;pt=e,ht=ht>0&&e-ht<i?ht+i:e+i;let s=!document.hidden&&o<2?o:0,c=J.active,l=J.advance(s),u=c?l:o;X.source===1&&w===`idle`&&ee(),X.source===0&&w===`failed`&&(w=`idle`);let d=Math.tan(X.fov*Math.PI/360),p=J.active?O(J.time,d):null,v=Y.advance(Math.min(u,.1),u,J.active),y=p&&X.auto&&!X.frozen?te(J.time,at(X,X.rate,1),X.direction?-1:1):{offset:0,travel:0},S=X.source===1&&w!==`ready`?0:X.source,C=y.offset!==0||S!==X.source?{...X,longitude:(X.longitude+y.offset+360)%360,source:S}:X,D=X.frozen?0:l;Ie+=s,G+=D;for(let e=B.length-1;e>=0;e--){let t=B[e];(t.demo?Ie:G)-t.start>=1.22*t.duration&&B.splice(e,1)}K&&Ie>=K.start+K.duration&&(K=null);for(let[e,t]of W)G>=t.start+t.duration&&(be(R,t),W.delete(e),e!==`dust`&&q());G-Fe>=15&&(R.length||W.size)&&q(),p||Ue(),X.meteorAuto&&Q()&&!Y.eventsOnly&&se(D,()=>Be(De(P))),X.skyEventsAuto&&!Y.eventsOnly&&!X.diagnostic&&!Z()&&(ce.dust(D,()=>Ze(`dust`)),ce.birth(D,()=>Ze(`birth`)),ce.supernova(D,()=>Ze(`supernova`)));let ne=t.clientWidth/Math.max(1,t.clientHeight),A=p?[]:Tt(ne),j=p?void 0:bt(`birth`);(j||A.length||z.size)&&St(j,A);let M=!p&&C.source===0&&X.mode===3&&rt?Ct(rt[0],rt[1],innerWidth/innerHeight,X):null;if(m.advance(Y.time-ot,M,X,Y.eventsOnly?m.count:0,!0)&&$++,ot=Y.time,e-it>200){let t=C.source===0?m.count.toLocaleString()+` 个 Gaia DR3 源 · `+m.affected+` 个活动源`:`旧版合成贴图仅用于对照`;Y.starInfo.textContent=X.source===C.source?m.describe(m.nearest)||t:w===`failed`?`旧版星空加载失败 · 正在显示观测星图`:`正在准备旧版星空…`,it=e}let oe=Math.min(X.scale*devicePixelRatio,b/innerWidth,b/innerHeight,x[0]/innerWidth,x[1]/innerHeight),N=Math.max(1,Math.round(innerWidth*oe)),F=Math.max(1,Math.round(innerHeight*oe));if((t.width!==N||t.height!==F)&&(t.width=N,t.height=F),$e!==X.distance){let e=gt(X.distance);tt=ft(X.distance),nt=Math.log((Math.PI/2-tt)/mt),a.activeTexture(a.TEXTURE0),a.bindTexture(a.TEXTURE_2D,_),a.texImage2D(a.TEXTURE_2D,0,a.R32F,e.length,1,0,a.RED,a.FLOAT,e),h.setOpticalTable(e,X.distance),$e=X.distance}let de=p?k(p.magnitude,X.starLimit):X.starLimit+1,fe=C.longitude*Math.PI/180,pe=C.latitude*Math.PI/180,me=Y.time*X.driftSpeed*.16,he=X.drift*X.driftStrength*14e-5;function ge(e){a.uniform2f(e.resolution,N,F),a.uniform3f(e.lookup,tt,mt,nt),a.uniform4f(e.orbit,Math.sin(fe),Math.cos(fe),Math.sin(pe),Math.cos(pe)),a.uniform1f(e.focal,d),a.uniform1i(e.lensOn,C.lens),a.uniform1f(e.tension,X.tension/100),a.uniform1f(e.driftTime,me),a.uniform4f(e.drift,he,X.width*.02,X.turbulence/100,X.coherence/100),a.uniform4fv(e[`waves[0]`],Y.packed),a.uniform1i(e.waveCount,v),a.uniform1i(e.waveMode,X.motion),a.uniform4f(e.waveShape,X.radius*.02,X.amplitude*4e-4,X.speed,2*X.wavelength/innerHeight),a.uniform3f(e.waveTrain,X.count,X.damping*.02,X.asymmetry/100)}let ve=Y.eventsOnly&&!p?Qe.meteor:et(X),ye=!p&&X.dawnRender===2&&X.lens&&Y.dawnVisible?Y.dawnView:0,L=Y.dawnVisible&&C.lens&&(p?p.dawn>0:X.diagnostic===0)&&X.dawnIntensity>0&&((ve&Qe.dawn)!==0||ye!==0),xe=L&&X.dawnRender===2&&(ve&(Qe.stars|Qe.dust))===0,Se=Y.eventsOnly&&K?.kind===`birth`&&C.source===0;if(C.source===0&&((ve&Qe.stars)!==0||xe||Se)&&(p?p.stars>0||L:X.diagnostic===0)&&X.stars>0){let e=[N,F,X.scale,fe,pe,C.fov,X.distance,C.lens,$,Se,de,X.starCore,X.starLimit,X.haloRadius,X.haloStrength,X.starSize,X.bloom,X.bloomThreshold,X.tension,he,X.width,X.turbulence,X.coherence,he?me:0,v,...v?[...Y.packed,X.motion,X.radius,X.amplitude,X.speed,X.wavelength,X.count,X.damping,X.asymmetry,innerHeight]:[]].join(`/`);e!==_t&&(h.draw(N,F,C,ge,Se,void 0,de),_t=e)}if(X.debug&&Y.setRenderInfo((h.bytes/1048576).toFixed(1)+` MiB 恒星缓冲 · `+h.format),a.viewport(0,0,N,F),a.useProgram(f),ge(T),a.uniform1i(T.useCatalog,Number(C.source===0)),a.uniform3f(T.entranceLight,p?.dust??1,p?.stars??1,p?.dawn??1),p){let e=re(p,d),t=re(O(Math.max(0,J.time-r),d),d),i=e.depth<n[n.length-1]?p.field:0;a.uniform3f(T.entranceCamera,e.depth,t.depth,i),a.uniform4f(T.entranceView,e.sinPitch,e.cosPitch,t.sinPitch,t.cosPitch),a.uniform2f(T.entranceLens,e.aperture,t.aperture);let o=y.travel*Math.PI/180;a.uniform2f(T.entranceOrbit,Math.sin(o),Math.cos(o)),a.uniform4f(T.entranceBeacon,p.beacon,p.flare,p.collapse,p.nebula),a.uniform3f(T.entranceTransport,p.infall,p.push,p.envelope),a.uniform4f(T.entrancePrism,ie(e,d),p.reflections,p.coolGlare,p.sinceEntry),a.uniform4f(T.entranceOptics,p.shadow,p.bending,p.streak,p.whiteHalo)}else a.uniform3f(T.entranceCamera,0,0,0),a.uniform4f(T.entranceView,0,1,0,1),a.uniform2f(T.entranceLens,0,0),a.uniform2f(T.entranceOrbit,0,1),a.uniform4f(T.entranceBeacon,0,0,0,0),a.uniform3f(T.entranceTransport,0,0,0),a.uniform4f(T.entrancePrism,1,0,0,0),a.uniform4f(T.entranceOptics,1,1,0,0);if(a.uniform1i(T.eventStarOnly,Number(Se)),a.uniform4f(T.gravityTarget,M?.[0]??0,M?.[1]??0,M?.[2]??0,M?X.influence*Math.PI/180:0),a.uniform1f(T.dustPull,X.dustResponse*X.attraction*3e-5),a.uniform1f(T.cssHeight,innerHeight),a.uniform2f(T.rim,X.rim/100,X.thickness),a.uniform4f(T.grade,2**X.exposure,X.contrast,X.warmth*.0018,X.galaxy),a.uniform3f(T.galaxyStyle,2**X.galaxyExposure,X.galaxyContrast,X.galaxyBand/100),a.uniform3f(T.starStyle,X.stars,X.starSize/100,X.bloom/100),a.uniform1i(T.layers,ve),a.uniform1i(T.diagnostic,p?0:X.diagnostic),a.uniform3f(T.filamentLight,0,0,0),a.uniform4f(T.dawnLight,0,0,0,0),a.uniform1i(T.dawnView,X.diagnostic||p?0:ye),a.uniform4f(T.lensedDawnStyle,0,0,0,0),L){let e=Y.dawn.sample(C),t=g[e.source]??g[0];if(X.dawnRender===2){let n=Ke(X,t,e.longitude,e.seconds);a.uniform4f(T.lensedDawnShape,...n.axis,n.arc,n.tangent),a.uniform4f(T.lensedDawnStyle,n.gain,n.coreGain,n.scatterGain,n.asymmetry),a.uniform4f(T.lensedDawnEdge,n.coreWidth,n.radial,n.softness,n.tint),a.uniform3f(T.lensedDawnDetail,n.background,n.detail,n.phase)}else if(X.dawnRender===1){let n=Ge(X,t,e.longitude,e.seconds),r=Re(e.longitude,X.dawnMode===0?0:X.dawnObserver/100),i=n.arc/.58*(.66+.5*n.horizontal),o=Math.max(.012,r.left*i*(1-.5*n.aspect)),s=Math.max(.012,r.right*i*(1+.5*n.aspect));a.uniform4f(T.filamentShape,...n.axis,o,s);let c=1.7+e.seconds;a.uniform3f(T.filamentLight,n.energy*r.fire,r.opening,n.warmth),a.uniform1f(T.filamentTime,c),ze(E,X.dawnFilamentDensity,r.opening,c),a.uniform4fv(T[`tracks[0]`],E)}else{let n=Ge(X,t,e.longitude,e.seconds);a.uniform4f(T.dawnShape,...n.axis,n.arc,n.horizontal),a.uniform4f(T.dawnLight,n.energy,n.halo,n.softness,n.aspect),a.uniform4f(T.dawnEdge,n.core,n.radial,n.tint[0],n.tint[1]),a.uniform1f(T.dawnBlue,n.tint[2])}}let Ce=0;if(!p&&Q()&&(!Y.eventsOnly||!K))for(let e of B)(!Y.eventsOnly||e.demo)&&(e.packet[8]=((e.demo?Ie:G)-e.start)/e.duration,e.packet[15]=X.starCore,le.set(e.packet,Ce++*16));a.uniform1i(T.meteorCount,Ce);let we=2*Math.tan(X.fov*Math.PI/360)/innerHeight;Ce&&(a.uniform4fv(T[`meteorData[0]`],le,0,Ce*16),a.uniform1f(T.meteorPixel,we)),ae.forEach((e,t)=>{let n=p?void 0:bt(e);if(n){if(ue.set([...n.origin,xt(n)],t*4),e===`birth`&&C.source===0){let e=3*(m.count+z.get(yt(n)));ue.set(m.direction.subarray(e,e+3),t*4)}I.set(Xe(n),t*4)}else ue[t*4+3]=-1}),a.uniform4fv(T[`skyEvents[0]`],ue),a.uniform4fv(T[`skyStyle[0]`],I);let Te=p?void 0:bt(`supernova`);a.uniform1i(T.novaProfile,Te?.novaProfile??1);let V=0;for(let e of A)(e.kind!==`birth`||C.source!==0)&&_e.set([...e.origin,e.kind===`birth`?1:2+e.novaProfile,...Xe(e)],V++*8);a.uniform1i(T.skyMemoryCount,V),V&&a.uniform4fv(T[`skyMemory[0]`],_e,0,V*8),a.uniform1f(T.eventPixel,we),a.drawArrays(a.TRIANGLES,0,3)}function Dt(e){a.isContextLost()||(Et(e),requestAnimationFrame(Dt))}await new Promise((e,t)=>requestAnimationFrame(n=>{try{if(a.isContextLost())throw Error(`图形设备在第一帧前断开`);Dt(n),performance.mark(`aeon:first-draw`),performance.measure(`AEON first draw`,`aeon:startup`,`aeon:first-draw`),e()}catch(e){t(e)}}))}var Wt=document.querySelector(`#universe`),Gt=document.querySelector(`#startup-status`);async function Kt(){try{await Ut(Wt),Gt.hidden=!0}catch(e){console.error(e),Gt.textContent=e instanceof Error?e.message:`星空加载失败，请刷新重试。`,Gt.hidden=!1}}Wt.addEventListener(`webglcontextlost`,e=>{e.preventDefault(),Gt.hidden=!1,Gt.textContent=`正在等待图形设备恢复…`}),Wt.addEventListener(`webglcontextrestored`,()=>location.reload()),Kt();
