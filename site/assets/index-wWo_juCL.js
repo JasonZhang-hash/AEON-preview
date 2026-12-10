@@ -691,76 +691,64 @@ vec3 newbornLight(vec2 p,vec4 style,float phase) {
   return light;
 }
 
-// Expand unevenly along different directions. The two slow shear zones
-// leave the clumps attached to the same flow as the debris grows.
-vec3 skewEjecta(vec3 x,float age,vec3 seed,int profile) {
-  vec3 direction=x/max(.095,length(x));
-  float sector=eventValue(direction*2.35+seed);
-  float jet=smoothstep(.24,.91,dot(direction,vec3(.63,.70,.29)));
-  float counter=smoothstep(.25,.94,dot(direction,vec3(-.88,.21,-.42)));
-  float speed=.36+.73*sector+(profile==1 ? 1.32 : 1.08)*jet+.49*counter;
-  vec3 cell=x/(.81+age*.53*speed);
-  cell.xy-=age*(vec2(.18,.15)*jet+vec2(-.12,.04)*counter);
-  float curl=(profile==3 ? 1.0 : .45)*age;
-  for(int i=0;i<2;i++){
+// Five pockets of ejecta have fixed bearings and separate launch times.
+// Sample their texture in the moving packet's frame so the knots travel with it.
+vec3 novaDebris(vec2 p,float phase,vec4 style,int profile) {
+  vec2 q=p/.120;
+  if(phase<=.061 || dot(q,q)>1.91) return vec3(0);
+  vec3 light=vec3(0);
+  for(int i=0;i<5;i++){
     float j=float(i);
-    vec3 pivot=vec3(.48-.87*j,-.22+.59*j,.19-.59*j)+.10*(seed.xzy/12.0-.7);
-    vec3 v=cell-pivot;
-    float twist=(1.0-2.0*j)*curl*1.32*exp2(-2.7*dot(v,v));
-    float c=cos(twist),s=sin(twist);
-    cell=pivot+vec3(c*v.x-s*v.y,s*v.x+c*v.y,v.z+.36*s*v.x);
+    vec4 grain=eventHash4(vec4(5.23,21.83,73.46,61.17)+j*23.15+style.x*75.31);
+    float bearing=j*1.256637+.48*(grain.x-.5);
+    vec2 axis=vec2(cos(bearing),sin(bearing));
+    float along=dot(q,axis);
+    if(along<=0.0) continue;
+
+    float launch=.061+.055*grain.y;
+    float flight=clamp((phase-launch)/(1.0-launch),0.0,1.0);
+    float lit=smoothstep(0.0,.060,flight);
+    if(lit<=0.0) continue;
+
+    float expansion=sqrt(flight);
+    float fastPlume=(profile==1 && i==1) ? .15 : 0.0;
+    float front=.019+(.66+.36*grain.z+fastPlume)*expansion;
+    float length=mix(.027,.235,expansion)*(.84+.33*grain.y);
+    float lag=(front-along)/length;
+    if(lag<-.38 || lag>1.53) continue;
+
+    float width=mix(.017,.061,expansion)*(.78+.45*grain.w);
+    if(profile==3) width*=1.12;
+    float drift=(grain.y-.5)*.19*along*along;
+    float side=(dot(q,vec2(-axis.y,axis.x))-drift)/width;
+    if(abs(side)>2.0) continue;
+
+    vec3 material=vec3(lag,side,.61+j*2.05+style.x*11.7);
+    float folds=eventValue(material*vec3(2.65,2.6,1.1));
+    float wisps=eventValue(material*vec3(6.3,3.8,2.7)+folds*1.5);
+    float flecks=eventValue(material*vec3(13.5,7.0,4.9)+wisps);
+    float ragged=(.49-folds)*.29;
+    float cap=eventStripe(lag-.06+.15*(wisps-.5),.23)
+              *eventStripe(side-ragged,.53+.16*grain.z);
+    float tail=smoothstep(-.26,.04,lag)*(1.0-smoothstep(.72,1.53,lag));
+    float neck=eventStripe(side-ragged,.39+.28*clamp(lag,0.0,1.0));
+    float fork=eventStripe(side-(.66+ragged)*(grain.w>.5 ? 1.0 : -1.0),.34);
+    float split=smoothstep(.17,.64,lag)*(1.0-smoothstep(.93,1.53,lag));
+    float ridge=eventStripe(wisps-.48,.118);
+    float clumps=smoothstep(.29,.78,.46*folds+.33*wisps+.21*flecks);
+    float fragments=tail*clumps*(.85*neck*ridge+.50*fork*split)
+      +.62*cap*(.36+.64*clumps);
+
+    float cooling=exp2(-(3.55+.85*grain.x)*max(0.0,flight-.13));
+    float faded=smoothstep(.11,.89,flight);
+    vec3 warm=mix(vec3(.76,.36,.23),vec3(1.0,.77,.50),grain.w);
+    vec3 hot=mix(vec3(.78,.86,1.0),vec3(.99,.92,.81),grain.x);
+    vec3 color=mix(hot,warm,clamp(.58*faded+.38*max(lag,0.0),0.0,1.0));
+    light+=color*fragments*lit*cooling*(.48+.48*grain.y);
   }
-  return cell;
+  return light*style.w;
 }
 
-// Local fronts and strands have different curvature and penetration depths.
-// Once the diffuse ejecta cool, only the thin edges and knots stay visible.
-vec3 novaDebris(vec2 p,float phase,vec4 style,int profile) {
-  float wake=smoothstep(.062,.147,phase);
-  float age=smoothstep(.070,.88,phase);
-  float extent=1.0-exp2(-3.2*smoothstep(.073,.80,phase));
-  vec2 q=p/mix(.006,.061,extent);
-  float support=1.0-smoothstep(1.42,1.96,length(q));
-  if(wake<=0.0 || support<=0.0) return vec3(0);
-  vec3 seed=style.x*vec3(11.2,23.9,38.5);
-  float cooling=smoothstep(.22,.95,phase);
-  float transmittance=1.0;
-  vec3 light=vec3(0);
-  for(int i=0;i<10;i++){
-    vec3 x=vec3(q,(float(i)-4.5)*.255);
-    vec3 gas=skewEjecta(x,age,seed,profile);
-    float r=length(gas);
-    if(r>=1.56) continue;
-    vec3 direction=gas/max(r,.09);
-    float coarse=eventValue(gas*3.1+seed);
-    float sector=eventValue(direction*3.0+seed+7.8);
-    float fissures=eventValue(gas*vec3(5.2,7.6,5.4)+seed+coarse*1.65);
-    float grains=eventValue(gas*16.1+seed+fissures*1.28);
-    float front=.66+.44*sector+.22*(coarse-.5)+.10*direction.x;
-    float rupture=smoothstep(-.63,-.03,dot(direction,vec3(.67,.64,-.37))
-      +.45*(sector-.48));
-    float fragment=smoothstep(.29,.72,.57*sector+.43*fissures+.14*direction.y)
-      *mix(.13,1.0,rupture);
-    float edge=1.0-smoothstep(1.13,1.56,r);
-    float shocked=eventStripe(r-front,.057+.102*coarse);
-    float fingers=eventStripe(fissures-.49+.17*(coarse-.5),.095+.04*grains);
-    float holes=smoothstep(.30,.69,.68*coarse+.32*grains);
-    float filament=eventStripe(r-front-.25-.16*sector,.067)
-      *smoothstep(.56,.81,.62*sector+.38*fissures)*fingers*age;
-    float strand=(shocked+.65*filament)*fragment*fingers*holes;
-    float knots=eventStripe(r-front+.17,.25)*holes*mix(.34,1.0,rupture)
-      *smoothstep(.48,.80,.64*fissures+.36*grains);
-    float inside=eventStripe(r-.43-.16*sector,.34)*holes*fragment;
-    float density=edge*(.47*inside+.24*shocked*fragment);
-    float temperature=smoothstep(.29,.81,.48*sector+.35*grains+.29*shocked-.26*cooling);
-    vec3 warm=mix(vec3(.62,.34,.36),vec3(.99,.59,.33),coarse);
-    vec3 cold=mix(vec3(.39,.51,.73),vec3(.76,.89,1.0),grains);
-    vec3 color=mix(warm,cold,temperature);
-    light+=transmittance*edge*color*(.88*strand+.48*knots+.10*inside*(1.0-.87*cooling));
-    transmittance*=exp(-density);
-  }
-  return light*wake*support*mix(1.0,.37,cooling)*style.w;
-}
 
 // Independently oriented, sparse circumstellar knots light up as reached.
 vec3 novaInteraction(vec2 p,float phase,vec4 style) {
